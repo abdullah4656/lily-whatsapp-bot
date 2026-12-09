@@ -1,0 +1,42 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "96522000000",
+              "phone_number_id": "106540352242922"
+            },
+            "contacts": [
+              {
+                "profile": {
+                  "name": "سلوى"
+                },
+                "wa_id": "96550000000"
+              }
+            ],
+            "messages": [
+              {
+                "from": "96550000000",
+                "id": "wamid.image1",
+                "timestamp": "1765000000",
+                "type": "image",
+                "image": {
+                  "caption": "هذا إشعار ديمه",
+                  "mime_type": "image/jpeg",
+                  "sha256": "def=",
+                  "id": "2345678901234567"
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}

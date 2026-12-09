@@ -1,0 +1,11 @@
+{
+  "name": "Lily Inbox",
+  "short_name": "Lily Inbox",
+  "description": "Lily Service — WhatsApp assistant inbox",
+  "start_url": "/inbox",
+  "scope": "/inbox",
+  "display": "standalone",
+  "background_color": "#241C2D",
+  "theme_color": "#241C2D",
+  "icons": [{ "src": "/inbox/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

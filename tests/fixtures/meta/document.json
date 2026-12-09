@@ -1,0 +1,43 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "96522000000",
+              "phone_number_id": "106540352242922"
+            },
+            "contacts": [
+              {
+                "profile": {
+                  "name": "سلوى"
+                },
+                "wa_id": "96550000000"
+              }
+            ],
+            "messages": [
+              {
+                "from": "96550000000",
+                "id": "wamid.doc1",
+                "timestamp": "1765000000",
+                "type": "document",
+                "document": {
+                  "caption": "receipt",
+                  "filename": "receipt.pdf",
+                  "mime_type": "application/pdf",
+                  "sha256": "ghi=",
+                  "id": "3456789012345678"
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+[project]
+name = "lily-bot"
+version = "0.1.0"
+description = "WhatsApp AI customer-service agent for Lily Service"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.14",
+    "httpx>=0.28",
+    "structlog>=24.4",
+    "apscheduler>=3.10,<4",
+    "tzdata>=2024.2",
+    "anthropic>=2.17.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = '-m "not llm"'  # real-model tests cost money: run them with `make test-llm`
+markers = [
+    "llm: calls the real Anthropic API (needs ANTHROPIC_API_KEY); `make test-llm`",
+    "db: needs a local Postgres built from db/local (set TEST_DATABASE_URL / TEST_ADMIN_DATABASE_URL)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+ignore = ["E501"]
+
+[tool.uv]
+package = false

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#241C2D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Lily Inbox</title>
+<link rel="icon" href="/inbox/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/inbox/static/icon.svg">
+<link rel="manifest" href="/inbox/static/manifest.webmanifest">
+<link rel="stylesheet" href="/inbox/static/app.css">
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.7 7.1L4 20l.9-4.2A8 8 0 1 1 20 12z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-decision" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v3.5L4.5 16h15L18 12.5V9a6 6 0 0 0-6-6zM10 19a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rules" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-3-7-7-1z" fill="currentColor"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-checks" viewBox="0 0 24 24"><path d="m2.5 12.5 4 4 8.5-9M10.5 16.5l1 1 9-10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5V4a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V12m0-4.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4 15.5a1.6 1.6 0 0 1 2.6-1.8L8 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-return" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 10h18M16 15h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-wa" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 8.5c0 3.6 2.9 6.5 6.5 6.5l.9-1.6-2-1-1 .9a4.4 4.4 0 0 1-2.2-2.2l.9-1-1-2z" fill="currentColor"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h18M12 9v11M12 9S10.5 4 8 5s1 4 4 4c3 0 6.5-3 4-4s-4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M14.5 4.5v15" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-flower" viewBox="0 0 64 64"><path d="M32 14c4.5 5.2 7 10.4 7 15.2 0 3.9-1.6 7.2-4.4 9.5 4.8-.6 9-3.4 11.4-7.4.4 7.8-5.6 15.7-14 15.7s-14.4-7.9-14-15.7c2.4 4 6.6 6.8 11.4 7.4-2.8-2.3-4.4-5.6-4.4-9.5 0-4.8 2.5-10 7-15.2z" fill="currentColor"/><circle cx="32" cy="50" r="2.2" fill="currentColor"/></symbol>
+</svg>
+
+<!-- ============ SIGN IN ============ -->
+<main id="login" class="login" hidden>
+  <form class="login-card" id="login-form" autocomplete="on">
+    <svg class="login-mark" aria-hidden="true"><use href="#i-flower"/></svg>
+    <h1>Lily Inbox</h1>
+    <p class="login-sub">Your WhatsApp assistant, and everything it needs from you.</p>
+    <label class="field"><span>Name</span><input id="login-user" name="username" autocomplete="username" required></label>
+    <label class="field"><span>Password</span><input id="login-pass" name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn btn-ink btn-wide" type="submit" id="login-btn">Sign in</button>
+    <p class="login-error" id="login-error" role="alert"></p>
+  </form>
+</main>
+
+<!-- ============ APP ============ -->
+<div id="app" class="shell" hidden>
+  <nav class="rail" aria-label="Main">
+    <a class="rail-brand" href="#/chats" aria-label="Lily Inbox"><svg aria-hidden="true"><use href="#i-flower"/></svg></a>
+    <a class="rail-item" href="#/chats" data-nav="chats"><svg aria-hidden="true"><use href="#i-chat"/></svg><span>Chats</span><b class="dot" id="n-chats"></b></a>
+    <a class="rail-item" href="#/decisions" data-nav="decisions"><svg aria-hidden="true"><use href="#i-decision"/></svg><span>Decisions</span><b class="dot hot" id="n-decisions"></b></a>
+    <a class="rail-item" href="#/rules" data-nav="rules"><svg aria-hidden="true"><use href="#i-rules"/></svg><span>Rules</span><b class="dot warm" id="n-rules"></b></a>
+    <a class="rail-item" href="#/overview" data-nav="overview"><svg aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></a>
+    <div class="rail-foot">
+      <a class="mode-chip" id="mode-chip" href="#/overview" title="How the assistant replies"></a>
+      <button class="rail-out" id="logout" type="button" title="Sign out" aria-label="Sign out"><svg aria-hidden="true"><use href="#i-out"/></svg></button>
+    </div>
+  </nav>
+
+  <div class="stage">
+    <div class="notice" id="paused-notice" hidden>
+      <svg aria-hidden="true"><use href="#i-hand"/></svg>
+      <span>The assistant is paused. Every chat is waiting for you.</span>
+      <a href="#/rules">Turn it back on</a>
+    </div>
+    <div class="notice soft" id="offline-notice" hidden>Can't reach the server. Retrying every few seconds.</div>
+
+    <!-- CHATS -->
+    <section class="view view-chats" id="view-chats" data-view="chats">
+      <aside class="list-col" aria-label="Chats">
+        <header class="list-head">
+          <h1 class="page-title">Chats</h1>
+          <p class="list-summary" id="list-summary"></p>
+          <label class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Name or number" aria-label="Search chats" dir="auto"></label>
+          <div class="seg" id="filters" role="tablist" aria-label="Show">
+            <button data-filter="" class="on" role="tab">All</button>
+            <button data-filter="needs" role="tab">Needs you</button>
+            <button data-filter="unanswered" role="tab">Unread</button>
+            <button data-filter="human" role="tab">With you</button>
+          </div>
+        </header>
+        <div class="conv-list" id="conv-list"></div>
+      </aside>
+
+      <section class="thread-col" id="thread-col" aria-label="Conversation">
+        <div class="thread-empty" id="thread-empty">
+          <svg aria-hidden="true"><use href="#i-chat"/></svg>
+          <p>Pick a chat to read it and step in when needed.</p>
+        </div>
+        <div class="thread" id="thread" hidden>
+          <header class="thread-head">
+            <a class="icon-btn only-narrow" href="#/chats" aria-label="Back to chats"><svg><use href="#i-back"/></svg></a>
+            <div class="avatar" id="t-avatar" aria-hidden="true"></div>
+            <div class="thread-who">
+              <h2 id="t-name" dir="auto"></h2>
+              <p><span id="t-phone" dir="ltr"></span><span id="t-mode" class="tag"></span></p>
+            </div>
+            <a class="icon-btn" id="t-wa" target="_blank" rel="noopener" aria-label="Open in WhatsApp" title="Open in WhatsApp"><svg><use href="#i-wa"/></svg></a>
+            <button class="icon-btn" id="t-details-btn" type="button" aria-label="Booking details" title="Booking details"><svg><use href="#i-panel"/></svg></button>
+          </header>
+          <div id="t-decisions"></div>
+          <div class="messages" id="messages" aria-live="polite"></div>
+          <div class="draft-bar" id="draft-bar" hidden></div>
+          <form class="composer" id="composer">
+            <div class="composer-tools" id="composer-tools"></div>
+            <div class="composer-row">
+              <textarea id="compose" rows="1" dir="auto" placeholder="Write to the customer" aria-label="Message to the customer"></textarea>
+              <button class="send" type="submit" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+            </div>
+            <p class="composer-hint" id="composer-hint"></p>
+          </form>
+        </div>
+      </section>
+
+      <aside class="details-col" id="details-col" aria-label="Booking details">
+        <header class="details-head"><h3>Booking</h3><button class="icon-btn only-overlay" id="details-close" type="button" aria-label="Close details"><svg><use href="#i-x"/></svg></button></header>
+        <div id="details-body" class="details-body"></div>
+      </aside>
+    </section>
+
+    <!-- DECISIONS -->
+    <section class="view page" id="view-decisions" data-view="decisions" hidden>
+      <header class="page-head">
+        <div><h1 class="page-title">Decisions</h1><p class="page-sub">The assistant told these customers you're checking. Your answer goes straight back into their chat.</p></div>
+        <div class="seg" id="alert-tabs"><button data-status="open" class="on">Waiting</button><button data-status="all">History</button></div>
+      </header>
+      <div class="decision-list" id="decision-list"></div>
+    </section>
+
+    <!-- RULES -->
+    <section class="view page" id="view-rules" data-view="rules" hidden>
+      <header class="page-head"><div><h1 class="page-title">Rules for now</h1><p class="page-sub">Short-term changes for busy or unusual days. They end on their own or when you turn them off. The assistant's core rules never change.</p></div></header>
+      <div class="rules-grid">
+        <section class="panel">
+          <h3>Switches</h3>
+          <div class="switch-row" id="sw-bot"></div>
+          <div class="switch-row" id="sw-deema"></div>
+        </section>
+        <section class="panel">
+          <h3>Packages</h3>
+          <p class="muted small">Turn a package off and the assistant stops offering or booking it.</p>
+          <div id="pkg-switches"></div>
+        </section>
+        <section class="panel">
+          <h3>Close dates</h3>
+          <p class="muted small">Nothing can be booked on these days.</p>
+          <div class="date-pair"><label class="field"><span>From</span><input type="date" id="close-from"></label><label class="field"><span>To</span><input type="date" id="close-to"></label></div>
+          <button class="btn btn-quiet btn-wide" id="close-btn" type="button">Close these dates</button>
+        </section>
+        <section class="panel wide">
+          <h3>Tell the assistant</h3>
+          <textarea id="note-text" rows="3" dir="auto" placeholder="Jahra deliveries are running about an hour late today. Let Jahra customers know kindly."></textarea>
+          <div class="note-row">
+            <label class="field inline"><span>Until</span><input type="datetime-local" id="note-until"></label>
+            <span class="muted small">Leave empty to keep it until you remove it.</span>
+            <button class="btn btn-ink" id="note-btn" type="button">Add instruction</button>
+          </div>
+        </section>
+        <section class="panel wide">
+          <h3>Active now</h3>
+          <div id="rules-active"></div>
+          <details class="history"><summary>Ended recently</summary><div id="rules-recent"></div></details>
+        </section>
+      </div>
+      <p class="muted small foot-note">From the owner's WhatsApp, send <b>#help</b> to the assistant's number for quick commands like #pause deema.</p>
+    </section>
+
+    <!-- OVERVIEW -->
+    <section class="view page" id="view-overview" data-view="overview" hidden>
+      <header class="page-head"><div><h1 class="page-title">Overview</h1><p class="page-sub" id="ov-sub"></p></div></header>
+      <div class="figures" id="figures"></div>
+      <div class="ov-grid">
+        <section class="panel">
+          <h3>How the assistant replies</h3>
+          <div class="mode-pick" id="mode-pick">
+            <button data-mode="draft"><b>You approve each reply</b><span>Replies wait in the chat until you send them. Best for the first weeks.</span></button>
+            <button data-mode="auto"><b>Replies on its own</b><span>The assistant answers right away. You still decide anything it asks you about.</span></button>
+          </div>
+          <dl class="facts" id="facts"></dl>
+          <label class="check"><input type="checkbox" id="notify-toggle"> Notify me on this device when a decision is waiting</label>
+        </section>
+        <section class="panel">
+          <h3>Slots held on WhatsApp</h3>
+          <div id="holds"></div>
+        </section>
+        <section class="panel">
+          <h3>What the assistant asked you, last 30 days</h3>
+          <div id="reasons"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#/chats" data-nav="chats"><svg aria-hidden="true"><use href="#i-chat"/></svg><span>Chats</span><b class="dot" id="m-chats"></b></a>
+    <a href="#/decisions" data-nav="decisions"><svg aria-hidden="true"><use href="#i-decision"/></svg><span>Decisions</span><b class="dot hot" id="m-decisions"></b></a>
+    <a href="#/rules" data-nav="rules"><svg aria-hidden="true"><use href="#i-rules"/></svg><span>Rules</span><b class="dot warm" id="m-rules"></b></a>
+    <a href="#/overview" data-nav="overview"><svg aria-hidden="true"><use href="#i-overview"/></svg><span>Overview</span></a>
+  </nav>
+</div>
+
+<dialog class="sheet" id="sheet">
+  <form method="dialog" id="sheet-form">
+    <h3 id="sheet-title"></h3>
+    <p id="sheet-text"></p>
+    <textarea id="sheet-input" rows="3" dir="auto"></textarea>
+    <div class="sheet-actions"><button class="btn btn-quiet" value="cancel" id="sheet-cancel" type="button">Cancel</button><button class="btn btn-ink" value="ok" id="sheet-ok">OK</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="lightbox" id="lightbox" hidden><img id="lightbox-img" alt="Customer photo"></div>
+
+<script src="/inbox/static/app.js"></script>
+</body>
+</html>

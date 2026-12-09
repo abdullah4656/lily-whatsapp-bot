@@ -1,0 +1,41 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Read-only copy of the existing system (never committed here)
+docs/reference/
+
+# Media: original images live on the VPS volume, not in git
+media/*
+!media/.gitkeep
+
+# Source archive (already unpacked into docs/client/)
+docs-client.zip
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+reports/
+
+# any env file with secrets (e.g. lily-service-project.env from Render)
+*.env
+.preview/
+
+# Client data: never in git (exports, instructions, images, the client's own repo copy)
+docs/client/
+/*_rows.csv
+integration/
+node_modules/

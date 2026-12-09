@@ -1,0 +1,39 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "102290129340398",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "96522000000",
+              "phone_number_id": "106540352242922"
+            },
+            "contacts": [
+              {
+                "profile": {
+                  "name": "سلوى"
+                },
+                "wa_id": "96550000000"
+              }
+            ],
+            "messages": [
+              {
+                "from": "96550000000",
+                "id": "wamid.HBgLOTY1NTAwMDAwMDAVAgASGBQzQUIxMjM0NTY3ODkwQUJDREVGAA==",
+                "timestamp": "1765000000",
+                "type": "text",
+                "text": {
+                  "body": "السلام عليكم، أبي أحجز ستاند دفوة"
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}
