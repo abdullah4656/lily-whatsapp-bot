@@ -60,3 +60,16 @@ def test_staging_dry_run_uses_the_database_and_fakes_the_outside():
     assert isinstance(clients.whatsapp, FakeWhatsAppClient)
     with pytest.raises(RuntimeError, match="staging only"):
         build_clients(s.model_copy(update={"app_env": "prod"}), sessions)
+
+
+def test_staging_dry_run_can_use_real_whatsapp():
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.clients.factory import build_clients
+    from app.clients.whatsapp import RealWhatsAppClient
+    from app.config import Settings
+
+    sessions = async_sessionmaker(create_async_engine("postgresql+asyncpg://x:y@localhost:1/z"))
+    s = Settings(_env_file=None, app_env="staging", use_fake_clients=False, fake_external_clients=True,
+                 whatsapp_token="t", whatsapp_phone_number_id="1")  # fmt: skip
+    assert isinstance(build_clients(s, sessions).whatsapp, RealWhatsAppClient)

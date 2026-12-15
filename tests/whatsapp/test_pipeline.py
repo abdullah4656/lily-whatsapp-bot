@@ -84,6 +84,28 @@ async def test_text_creates_conversation_and_one_turn(store, wa, tmp_path, paylo
     assert (await store.get(conv.id)).last_customer_msg_at is not None
 
 
+async def test_typing_bubble_only_when_replies_are_automatic(store, wa, tmp_path, payload):
+    for automatic, expected in ((False, 0), (True, 1)):
+        wa.typing.clear()
+
+        async def slow_turn(conv, messages):
+            await asyncio.sleep(0.05)
+
+        async def mode(automatic=automatic):
+            return automatic
+
+        ing = ingest_with(store, wa, tmp_path, slow_turn)
+        ing.show_typing = mode
+        ing.typing_refresh = 0.03
+        data = payload("text")
+        data["entry"][0]["changes"][0]["value"]["messages"][0]["id"] = f"wamid.t{automatic}"
+        await ing.handle_batch(parse_webhook(data))
+        await ing.debouncer.drain()
+        assert ("wamid.tTrue" in wa.typing) is automatic
+        assert len(wa.typing) >= expected and (automatic or not wa.typing)
+    assert wa.read[-1] == "wamid.tTrue"  # blue ticks come first, before any typing
+
+
 async def test_duplicate_delivery_is_ignored(store, wa, tmp_path, payload):
     rec = Recorder()
     ing = ingest_with(store, wa, tmp_path, rec)
@@ -342,3 +364,31 @@ def test_other_phone_number_is_ignored(tmp_path, wa, store, payload):
 def test_unknown_conversation_for_sender(store, wa, media):
     with pytest.raises(LookupError):
         asyncio.run(Sender(wa, store, media).send_text(uuid4(), "x"))
+
+
+async def test_refused_saved_image_id_is_uploaded_again(tmp_path):
+    from app.clients.whatsapp import WhatsAppError
+
+    (tmp_path / "p.jpg").write_bytes(b"JPG")
+    store = InMemoryConversationStore()
+    wa = FakeWhatsAppClient()
+    media = MediaLibrary(
+        InMemoryMediaStore([MediaItem("prices", "p.jpg", "image/jpeg", None, "WA123",
+                                      datetime.now(UTC))]),
+        wa, tmp_path,
+    )  # fmt: skip
+    sender = Sender(wa, store, media)
+    conv = await store.get_or_create("+96550000000", None)
+    await store.touch(conv.id, customer_at=datetime.now(UTC))
+    real_send = wa.send_image
+
+    async def picky(to, media_id, caption=None):
+        if media_id == "WA123":
+            raise WhatsAppError("whatsapp 400: bad image.id", 100)
+        return await real_send(to, media_id, caption)
+
+    wa.send_image = picky
+    await sender.send_media(conv.id, "prices")
+    (sent,) = [m for m in wa.sent if m.kind == "image"]
+    assert sent.payload["media_id"] != "WA123"
+    assert (await media.item("prices")).wa_media_id == sent.payload["media_id"]

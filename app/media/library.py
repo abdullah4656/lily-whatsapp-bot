@@ -111,11 +111,14 @@ class MediaLibrary:
             return True
         return await asyncio.to_thread((self.media_dir / item.file_name).is_file)
 
-    async def wa_media_id(self, media_id: str) -> str:
+    async def wa_media_id(self, media_id: str, fresh: bool = False) -> str:
+        """The WhatsApp id of an image: the saved upload while it is reusable, else a new upload.
+        fresh=True always uploads again (WhatsApp refused the saved id)."""
         item = await self.item(media_id)
         now = self.clock()
         if (
-            item.wa_media_id
+            not fresh
+            and item.wa_media_id
             and item.wa_media_uploaded_at
             and now - item.wa_media_uploaded_at < REUSE_FOR
         ):

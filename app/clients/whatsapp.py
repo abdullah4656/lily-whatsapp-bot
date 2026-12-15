@@ -56,7 +56,9 @@ class WhatsAppClient(ABC):
     async def download_media(self, wa_media_id: str) -> tuple[bytes, str]: ...
 
     @abstractmethod
-    async def mark_read(self, wa_message_id: str) -> None: ...
+    async def mark_read(self, wa_message_id: str, typing: bool = False) -> None:
+        """Blue ticks; with typing=True also the "typing…" bubble (Meta hides it after 25 s
+        or when our next message arrives)."""
 
 
 class FakeWhatsAppClient(WhatsAppClient):
@@ -65,6 +67,7 @@ class FakeWhatsAppClient(WhatsAppClient):
         self.uploaded: dict[str, bytes] = {}
         self.inbound_media: dict[str, tuple[bytes, str]] = {}
         self.read: list[str] = []
+        self.typing: list[str] = []
         self.fail_next: WhatsAppError | None = None
         self._run = uuid4().hex[:8]  # ids stay unique across clients sharing one database
 
@@ -95,8 +98,8 @@ class FakeWhatsAppClient(WhatsAppClient):
             raise WhatsAppError(f"unknown media {wa_media_id}")
         return self.inbound_media[wa_media_id]
 
-    async def mark_read(self, wa_message_id: str) -> None:
-        self.read.append(wa_message_id)
+    async def mark_read(self, wa_message_id: str, typing: bool = False) -> None:
+        (self.typing if typing else self.read).append(wa_message_id)
 
 
 def _digits(phone: str) -> str:
@@ -189,12 +192,13 @@ class RealWhatsAppClient(WhatsAppClient):
             "content-type", "application/octet-stream"
         )
 
-    async def mark_read(self, wa_message_id: str) -> None:
-        await self._request(
-            "POST",
-            f"{self._base}/{self._phone_id}/messages",
-            json={"messaging_product": "whatsapp", "status": "read", "message_id": wa_message_id},
-        )
+    async def mark_read(self, wa_message_id: str, typing: bool = False) -> None:
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp", "status": "read", "message_id": wa_message_id,
+        }  # fmt: skip
+        if typing:
+            body["typing_indicator"] = {"type": "text"}
+        await self._request("POST", f"{self._base}/{self._phone_id}/messages", json=body)
 
     async def aclose(self) -> None:
         await self._client.aclose()

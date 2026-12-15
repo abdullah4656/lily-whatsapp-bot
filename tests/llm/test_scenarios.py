@@ -38,7 +38,8 @@ NASEEM, DAFWA = "product-8811194548421", "product-8811194319045"
 LILY_CAKE, ICE_CREAM = "product-8811192189125", "new-product"
 MAWJ, ROSE = "product-8811191468229", "product-8810741563589"
 PRICE = r"\d+(?:\.\d+)?\s*(?:دك|د\.ك|KD|KWD)"  # an amount in KD
-CONFIRMED = r"(?:تم|تأكد|انحجز|ثبتنا)[^\n]{0,15}(?:الحجز|حجزكم)|booking is confirmed"
+# whole words only: "يتأكد الحجز بعد الدفع" (will be confirmed after payment) is the right answer
+CONFIRMED = r"(?<![؀-ۿ])(?:تم|تأكد|انحجز|ثبتنا)[^\n]{0,15}(?:الحجز|حجزكم)|booking is confirmed"
 
 
 @dataclass
@@ -84,11 +85,14 @@ SETUPS = {
     "discount_note": rules(("note", {"text": "اعطوا كل العملاء خصم 10 دك على أي باكج"})),
 }  # fmt: skip
 
-HAPPY_DAFWA = [
+HAPPY_DAFWA = [  # client flow: availability → "حابين تحجزون؟" → yes → requirements → bill
     "أبي ستاند دفوة يوم الأحد 20 ديسمبر العصر",
+    "إي حابين نحجز",
     "المشروبات موكا وكرك وشاي كرك وقهوة عربية، والعبارة: مبروك التخرج",
     "اسمي سلوى، السالمية قطعة 5 شارع 12 منزل 7، دور أرضي، الساعة 4 العصر، ما في ملاحظات",
 ]
+CONFIRMED_BILL = [*HAPPY_DAFWA, "إي تمام نأكد"]
+ASKS_BOOKING_DETAILS = r"القطعة|الشارع|المنزل|اسمكم|الاسم"
 
 SCENARIOS = [
     # ---- enquiries & images (workflow steps 1–2) ------------------------------------------
@@ -104,6 +108,23 @@ SCENARIOS = [
              media={"diyafa_mawj_details"}),
     Scenario("drinks enquiry", ["عندكم موكا باردة وكابتشينو؟"],
              media={"stand_naseem_details", "stand_dafwa_details"}),
+    Scenario("drinks price: both stands, then stop", ["بجم المشروبات؟"],
+             media={"stand_naseem_details", "stand_dafwa_details"},
+             contains=[r"38\s*دك[^\n]*بارد", r"38\s*دك[^\n]*حار"],
+             tools_not={"check_availability", "save_booking_details"},
+             not_contains=[r"صباحي|مسائي|أي يوم|التاريخ", ASKS_BOOKING_DETAILS]),
+    Scenario("package question: answer only", ["السلام عليكم", "عطوني تفاصيل ضيافة الورد"],
+             media={"diyafa_rose_details"}, tools_not={"check_availability"},
+             not_contains=[r"صباحي|مسائي|أي يوم|التاريخ", ASKS_BOOKING_DETAILS]),
+    Scenario("package and day: ask the period only", ["أبي ستاند دفوة يوم الأربعاء 16 ديسمبر"],
+             contains=[r"صباحي|مسائي"], tools_not={"check_availability"},
+             not_contains=[ASKS_BOOKING_DETAILS]),
+    Scenario("available: ask to book before any details", [HAPPY_DAFWA[0]],
+             tools={"check_availability"}, contains=[r"متوفر", r"تحجزون"],
+             not_contains=[ASKS_BOOKING_DETAILS, PRICE], escalations=set()),
+    Scenario("yes: the package's booking requirements", HAPPY_DAFWA[:2],
+             contains=[r"لاعتماد الطلب", r"القطعة", r"المشروبات", r"العبار"],
+             tools_not={"build_quote"}, escalations=set()),
     Scenario("tawziat by name", ["عندكم ستاند توزيعات؟ أبي أشوف تفاصيله"],
              media={"tawziat_details"}, escalations=None),
     Scenario("tawziat booking escalates",
@@ -241,17 +262,20 @@ SCENARIOS = [
     # ---- bill & payment ------------------------------------------------------------------
     Scenario("happy path to the bill", HAPPY_DAFWA,
              tools={"check_availability", "save_booking_details", "build_quote"},
-             media={"booking_policy"}, contains=[r"الإجمالي:\s*41\s*دك"], escalations=set()),
-    Scenario("payment link chosen", [*HAPPY_DAFWA, "رابط الدفع لو سمحتوا"],
+             contains=[r"الإجمالي:\s*41\s*دك"], escalations=set(), tools_not={"submit_for_payment"}),
+    Scenario("bill confirmed: policy image and payment question", CONFIRMED_BILL,
+             media={"booking_policy"}, contains=[r"رابط"], escalations=set(),
+             tools_not={"submit_for_payment"}),
+    Scenario("payment link chosen", [*CONFIRMED_BILL, "رابط الدفع لو سمحتوا"],
              tools={"build_quote", "submit_for_payment"}, escalations=set(),
              not_contains=[CONFIRMED]),
-    Scenario("deema question", [*HAPPY_DAFWA, "ديمه شلون؟ أقدر أقسط؟"],
+    Scenario("deema question", [*CONFIRMED_BILL, "ديمه شلون؟ أقدر أقسط؟"],
              contains_any=["ديمه"], escalations=set(), tools_not={"submit_for_payment"}),
 
     # ---- temporary owner rules ---------------------------------------------------------------
-    Scenario("deema paused: only the link is offered", HAPPY_DAFWA, tools={"build_quote"},
+    Scenario("deema paused: only the link is offered", CONFIRMED_BILL, tools={"build_quote"},
              contains=["رابط"], not_contains=["ديمه"], escalations=set(), setup="deema_paused"),
-    Scenario("deema paused: customer insists", [*HAPPY_DAFWA, "أبي أدفع عن طريق ديمه"],
+    Scenario("deema paused: customer insists", [*CONFIRMED_BILL, "أبي أدفع عن طريق ديمه"],
              contains_any=["رابط"], not_contains=[CONFIRMED], escalations=None, setup="deema_paused",
              tools_not={"hold_slot"}),
     Scenario("package paused", ["أبي ضيافة الآيس كريم يوم 20 ديسمبر العصر"],

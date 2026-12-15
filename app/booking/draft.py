@@ -180,6 +180,9 @@ class DraftService:
             ]
         d["package"] = key
         result.saved.append("package")
+        # 1 coffee + 1 tea is what the package includes: never ask, change it only on request
+        if "drink_swap" in package.required_fields:
+            d.setdefault("drink_swap", "1_coffee_1_tea")
         if not package.auto_bookable:
             result.escalate.append("tawziat_request")
 

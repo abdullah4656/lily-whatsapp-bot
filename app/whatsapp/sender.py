@@ -13,7 +13,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from app.clients.whatsapp import OutsideWindowError, WhatsAppClient
+from app.clients.whatsapp import OutsideWindowError, WhatsAppClient, WhatsAppError
+from app.logging import log
 from app.media.library import MediaLibrary
 from app.repositories.conversations import Conversation, ConversationStore, StoredMessage
 from app.whatsapp.templates import get_template
@@ -81,9 +82,22 @@ class Sender:
             return await self._stored(conv, "image", item.caption_ar, media_id, None, True)
         if not self.in_window(conv):
             raise OutsideWindowError("outside the 24h window: use a template")
-        wa_media = await self.media.wa_media_id(media_id)
-        wa_id = await self.whatsapp.send_image(conv.phone, wa_media, item.caption_ar)
+        wa_id = await self._send_image(conv, media_id, item.caption_ar)
         return await self._stored(conv, "image", item.caption_ar, media_id, wa_id, False)
+
+    async def _send_image(self, conv: Conversation, media_id: str, caption: str | None) -> str:
+        """Send with the saved upload; if WhatsApp refuses it (expired, deleted, or a test
+        leftover), upload the file again and retry once."""
+        try:
+            return await self.whatsapp.send_image(
+                conv.phone, await self.media.wa_media_id(media_id), caption
+            )
+        except OutsideWindowError:
+            raise
+        except WhatsAppError as exc:
+            log.warning("media_resend_fresh_upload", media_id=media_id, error=str(exc))
+            fresh = await self.media.wa_media_id(media_id, fresh=True)
+            return await self.whatsapp.send_image(conv.phone, fresh, caption)
 
     async def text_or_template(
         self, conversation_id: UUID, text: str, template: str, values: dict[str, str],
@@ -124,8 +138,7 @@ class Sender:
         if not self.in_window(conv):
             raise OutsideWindowError("outside the 24h window: use a template")
         if draft.kind == "image" and draft.media_id:
-            wa_media = await self.media.wa_media_id(draft.media_id)
-            wa_id = await self.whatsapp.send_image(conv.phone, wa_media, draft.text)
+            wa_id = await self._send_image(conv, draft.media_id, draft.text)
         else:
             wa_id = await self.whatsapp.send_text(conv.phone, draft.text or "")
         now = self.clock()

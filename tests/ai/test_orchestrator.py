@@ -2,7 +2,13 @@ from datetime import timedelta
 
 import pytest
 
-from app.ai.orchestrator import ModelError, detect_language, history_to_messages, load_system
+from app.ai.orchestrator import (
+    UNSENT_DRAFT,
+    ModelError,
+    detect_language,
+    history_to_messages,
+    load_system,
+)
 from app.ai.tools import DEFERRAL, TOOLS
 from app.domain.enums import EscalationReason
 from app.repositories.conversations import StoredMessage
@@ -58,11 +64,12 @@ async def test_draft_mode_stores_and_does_not_send(tmp_path):
     assert [m.kind for m in drafts] == ["text", "image"]
     # a restart (recover) must not draft the same answer again
     assert await h.orch.handle_turn(conv.id) is None
-    # the next customer message sees the draft as what the bot said
+    # the next customer message sees the draft, marked as not received by the customer
     h.model.add([text("تمام 💜")])
     await h.customer("شكراً")
     msgs = h.model.requests[-1]["messages"]
     assert msgs[1]["role"] == "assistant" and GREETING in msgs[1]["content"]
+    assert msgs[1]["content"].startswith(UNSENT_DRAFT)
 
 
 async def test_human_mode_is_silent(h):
@@ -251,7 +258,9 @@ def test_history_to_messages():
 @pytest.mark.parametrize(
     ("texts", "current", "expected"),
     [(["Hi, how much is it?"], "ar", "en"), (["هلا والله"], "en", "ar"),
-     (["ok"], "ar", "ar"), (["👍"], "en", "en"), (["أبي Dafwa stand"], "ar", "ar")],
+     (["ok"], "ar", "ar"), (["👍"], "en", "en"), (["أبي Dafwa stand"], "ar", "ar"),
+     (["bot.lilyserve.com/inbox"], "ar", "ar"), (["https://lilyserve.com/x"], "ar", "ar"),
+     (["see www.example.com please"], "ar", "en")],
 )  # fmt: skip
 def test_detect_language(texts, current, expected):
     assert detect_language(texts, current) == expected

@@ -148,13 +148,15 @@ class AnthropicModel:
 
 # ------------------------------------------------------------------------------- history
 _LATIN = re.compile(r"[A-Za-z]")
+# links, e-mails and handles say nothing about the customer's language
+_NOT_LANGUAGE = re.compile(r"(https?://|www\.)\S+|\S+@\S+|\b[\w-]+(\.[\w-]+)+(/\S*)?|@\w+")
 _ARABIC = re.compile(r"[؀-ۿ]")
 
 
 def detect_language(texts: list[str], current: str) -> str:
     """Arabic whenever the customer writes some Arabic (Kuwaitis mix in English product names);
     English only for Latin-only text; emoji / very short text keeps the current language."""
-    joined = " ".join(texts)
+    joined = _NOT_LANGUAGE.sub(" ", " ".join(texts))
     if len(_ARABIC.findall(joined)) >= 3:
         return "ar"
     if len(_LATIN.findall(joined)) >= 3:
@@ -182,8 +184,13 @@ def _outbound_text(m: StoredMessage) -> str | None:
     return m.text
 
 
+UNSENT_DRAFT = "[unsent draft: the customer has NOT received this] "
+
+
 def history_to_messages(history: list[StoredMessage]) -> list[dict[str, Any]]:
-    """Stored messages → alternating user/assistant text messages (drafts count as said)."""
+    """Stored messages → alternating user/assistant text messages. Drafts the owner has not
+    sent are kept (so the bot does not contradict them) but marked: the customer never saw them,
+    so the bot must not say "the prices reached you above"."""
     out: list[dict[str, Any]] = []
     for m in history:
         if m.kind == "system":
@@ -192,6 +199,8 @@ def history_to_messages(history: list[StoredMessage]) -> list[dict[str, Any]]:
         text = _inbound_text(m) if role == "user" else _outbound_text(m)
         if not text:
             continue
+        if role == "assistant" and m.is_draft:
+            text = UNSENT_DRAFT + text
         if out and out[-1]["role"] == role:
             out[-1]["content"] += "\n" + text
         else:

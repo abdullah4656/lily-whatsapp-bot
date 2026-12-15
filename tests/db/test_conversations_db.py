@@ -96,10 +96,18 @@ async def test_alert(store, bot_engine):
 
 async def test_media_store(bot_engine):
     ms = PostgresMediaStore(async_sessionmaker(bot_engine))
-    item = await ms.get("general_prices")
-    assert item.file_name == "general_prices.png" and item.mime == "image/png"
+    before = await ms.get("general_prices")
+    assert before.file_name == "general_prices.jpg" and before.mime == "image/jpeg"
     now = datetime.now(UTC)
-    await ms.set_uploaded("general_prices", "WA123", now)
-    item = await ms.get("general_prices")
-    assert item.wa_media_id == "WA123" and item.wa_media_uploaded_at == now
+    try:
+        await ms.set_uploaded("general_prices", "WA123", now)
+        item = await ms.get("general_prices")
+        assert item.wa_media_id == "WA123" and item.wa_media_uploaded_at == now
+    finally:  # never leave a fake WhatsApp id behind: the bot would send it to customers
+        async with async_sessionmaker(bot_engine)() as s, s.begin():
+            await s.execute(
+                text("update bot.media set wa_media_id = :w, wa_media_uploaded_at = :a "
+                     "where id = 'general_prices'"),
+                {"w": before.wa_media_id, "a": before.wa_media_uploaded_at},
+            )  # fmt: skip
     assert await ms.get("nope") is None

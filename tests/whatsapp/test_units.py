@@ -173,6 +173,17 @@ async def test_upload_download_mark_read():
     await c.mark_read("wamid.in")
 
 
+async def test_typing_indicator_body():
+    def handler(req: httpx.Request):
+        assert json.loads(req.content) == {
+            "messaging_product": "whatsapp", "status": "read", "message_id": "wamid.in",
+            "typing_indicator": {"type": "text"},
+        }  # fmt: skip
+        return httpx.Response(200, json={"success": True})
+
+    await wa_client(handler).mark_read("wamid.in", typing=True)
+
+
 # ---- real transcriber over a mocked endpoint ------------------------------------------
 async def test_transcriber():
     def handler(req: httpx.Request):

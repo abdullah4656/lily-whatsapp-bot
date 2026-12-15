@@ -179,3 +179,13 @@ def test_unknown_field(svc):
     assert svc.save({}, {"favourite_colour": "purple"}).rejected == [
         {"field": "favourite_colour", "reason": "unknown_field"}
     ]
+
+
+def test_diyafa_drinks_default_to_coffee_and_tea(svc):
+    # 1 coffee + 1 tea is what the package includes: the bot must not ask about it
+    r = svc.save({}, {"package": "diyafa_rose"})
+    assert r.draft["drink_swap"] == "1_coffee_1_tea" and "drink_swap" not in r.missing
+    r = svc.save(r.draft, {"drink_swap": "2_coffee"})
+    assert r.draft["drink_swap"] == "2_coffee"
+    r = svc.save(r.draft, {"package": "diyafa_mawj"})
+    assert r.draft["drink_swap"] == "2_coffee"  # a choice the customer made is kept

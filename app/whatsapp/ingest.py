@@ -1,4 +1,5 @@
-"""Inbound pipeline (spec §6): dedupe → store → read receipt → voice/media → debounce → turn.
+"""Inbound pipeline (spec §6): read receipt → dedupe → store → voice/media → debounce → turn
+(with a "typing…" bubble while an automatic reply is being written).
 
 Runs after the webhook has already answered 200.
 """
@@ -25,6 +26,7 @@ from app.whatsapp.payloads import InboundMessage, WebhookBatch
 SAVED_KINDS = {"image", "document", "video", "audio"}
 PROOF_KINDS = {"image", "document"}
 AWAITING_PAYMENT_STAGES = {"awaiting_payment"}
+TYPING_REFRESH_SECONDS = 20.0  # Meta drops the bubble after 25 s
 _EXT = {"audio/ogg": ".ogg", "image/jpeg": ".jpg", "image/webp": ".webp", "application/pdf": ".pdf"}
 
 
@@ -53,6 +55,11 @@ class IngestService:
         self.owner_digits = "".join(ch for ch in owner_phone or "" if ch.isdigit()) or None
         # set by the wiring: text → reply for the owner's "#…" commands (temporary rules)
         self.owner_commands: Callable[[str], Awaitable[str]] | None = None
+        # set by the wiring: True when replies go out by themselves (bot_mode auto), so the
+        # customer sees "typing…"; in draft mode nothing is sent until the owner approves
+        self.show_typing: Callable[[], Awaitable[bool]] | None = None
+        self.typing_refresh = TYPING_REFRESH_SECONDS
+        self._read_ids: dict[str, None] = {}  # recent receipts (Meta redelivers)
         self.store = store
         self.whatsapp = whatsapp
         self.transcriber = transcriber
@@ -84,6 +91,12 @@ class IngestService:
                 log.exception("ingest_failed", wa_message_id=message.wa_message_id, error=str(exc))
 
     async def handle_message(self, m: InboundMessage) -> StoredMessage | None:
+        # blue ticks first: the database work below can take a moment
+        if m.wa_message_id not in self._read_ids:
+            self._read_ids[m.wa_message_id] = None
+            if len(self._read_ids) > 500:
+                self._read_ids.pop(next(iter(self._read_ids)))
+            await self._mark_read(m.wa_message_id)
         conv = await self.store.get_or_create(m.phone, m.profile_name)
         stored = await self.store.add_message(
             conv.id, "in", m.kind, text=m.text, media_id=m.media_id,
@@ -93,7 +106,6 @@ class IngestService:
             log.info("duplicate_message", wa_message_id=m.wa_message_id)
             return None
         await self.store.touch(conv.id, customer_at=m.timestamp)
-        await self._mark_read(m.wa_message_id)
 
         if m.kind in SAVED_KINDS and m.media_id:
             stored = await self._save_media(conv, stored, m)
@@ -121,11 +133,34 @@ class IngestService:
         except Exception as exc:  # noqa: BLE001 - a command failure never breaks ingest
             log.warning("owner_command_failed", error=str(exc))
 
-    async def _mark_read(self, wa_message_id: str) -> None:
+    async def _mark_read(self, wa_message_id: str, typing: bool = False) -> None:
         try:
-            await self.whatsapp.mark_read(wa_message_id)
+            await self.whatsapp.mark_read(wa_message_id, typing=typing)
         except Exception as exc:  # noqa: BLE001 - a read receipt is never worth failing for
-            log.warning("mark_read_failed", error=str(exc))
+            log.warning("mark_read_failed", typing=typing, error=str(exc))
+
+    async def _typing_while(self, wa_message_id: str | None, work: Awaitable[None]) -> None:
+        """Run the turn; keep "typing…" visible meanwhile when replies are automatic."""
+        show = False
+        if wa_message_id and self.show_typing:
+            try:
+                show = await self.show_typing()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("show_typing_failed", error=str(exc))
+        if not show:
+            await work
+            return
+
+        async def keep_typing() -> None:
+            while True:
+                await self._mark_read(wa_message_id, typing=True)
+                await asyncio.sleep(self.typing_refresh)
+
+        bubble = asyncio.create_task(keep_typing())
+        try:
+            await work
+        finally:
+            bubble.cancel()
 
     async def _save_media(
         self, conv: Conversation, stored: StoredMessage, m: InboundMessage
@@ -161,7 +196,8 @@ class IngestService:
         messages = await self.store.unanswered(conversation_id)
         if not messages:
             return
-        await self.turn_handler(conv, messages)
+        last_wa = next((x.wa_message_id for x in reversed(messages) if x.wa_message_id), None)
+        await self._typing_while(last_wa, self.turn_handler(conv, messages))
 
     async def recover(self, window: timedelta = timedelta(minutes=15)) -> list[UUID]:
         """After a restart: answer customers whose last message is still unanswered."""

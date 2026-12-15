@@ -90,6 +90,10 @@ def build_services(
     async def bot_settings() -> dict:
         return (await parts.deps()).catalog.settings
 
+    async def replies_are_automatic() -> bool:
+        return str((await bot_settings()).get("bot_mode", "draft")) == "auto"
+
+    ingest.show_typing = replies_are_automatic
     customers = CustomerNotifier(sender, bot_settings)
     owner_notifier = OwnerNotifier(clients.whatsapp, settings.owner_whatsapp_number)
     conversion = ConversionHandler(parts.deps, conversations, customers)
