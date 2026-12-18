@@ -11,6 +11,8 @@ All Anthropic-specific code lives in this file (AnthropicModel).
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import re
 import time
@@ -22,6 +24,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
+from app.ai.editor import edit_reply, needs_check
 from app.ai.guard import GuardContext, check_reply
 from app.ai.tools import (
     TOOLS,
@@ -35,6 +38,7 @@ from app.booking.draft import DraftService
 from app.clients.whatsapp import OutsideWindowError
 from app.domain.enums import ConversationMode, EscalationReason
 from app.domain.time import KUWAIT_TZ, now_kuwait
+from app.examples.index import ExampleIndex, examples_context
 from app.logging import log
 from app.media.library import MediaMissingError
 from app.owner.rules import ActiveRules
@@ -47,11 +51,14 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 def load_system() -> list[dict[str, Any]]:
-    """Stable system blocks: prompt + examples, cached together."""
+    """Stable system blocks: behaviour + knowledge base + examples, cached together.
+    knowledge.md holds every Lily Service fact (one place for the client to check)."""
     prompt = (PROMPT_DIR / "lily_system.md").read_text(encoding="utf-8")
+    knowledge = (PROMPT_DIR / "knowledge.md").read_text(encoding="utf-8")
     examples = (PROMPT_DIR / "examples.md").read_text(encoding="utf-8")
     return [
         {"type": "text", "text": prompt},
+        {"type": "text", "text": knowledge},
         {"type": "text", "text": examples, "cache_control": {"type": "ephemeral"}},
     ]
 
@@ -151,20 +158,50 @@ _LATIN = re.compile(r"[A-Za-z]")
 # links, e-mails and handles say nothing about the customer's language
 _NOT_LANGUAGE = re.compile(r"(https?://|www\.)\S+|\S+@\S+|\b[\w-]+(\.[\w-]+)+(/\S*)?|@\w+")
 _ARABIC = re.compile(r"[؀-ۿ]")
+_WORD = re.compile(r"[A-Za-z0-9']+")
+# Latin text switches to English only with a real English word: random letters ("fsdc") and
+# Arabizi ("abi a7jz bukra") keep the current language (Arabic by default).
+_ENGLISH_WORDS = """
+a an the and or but if so to for of in on at by with from about this that these those it its
+i im i'm me my we our you your he she they them is are am was were be been have has had do does
+did done can could would will should may want wanna need like please pls plz thanks thank thx
+hi hello hey dear yes no not dont don't sure great good fine okay what how much many when where
+which who why there here help book booking order price prices cost available availability
+package packages details send show tomorrow today morning evening night day date time
+"""
+_ENGLISH = frozenset(_ENGLISH_WORDS.split())
 
 
 def detect_language(texts: list[str], current: str) -> str:
     """Arabic whenever the customer writes some Arabic (Kuwaitis mix in English product names);
-    English only for Latin-only text; emoji / very short text keeps the current language."""
+    English only for Latin text with a real English word; anything else keeps the current one."""
     joined = _NOT_LANGUAGE.sub(" ", " ".join(texts))
     if len(_ARABIC.findall(joined)) >= 3:
         return "ar"
-    if len(_LATIN.findall(joined)) >= 3:
+    words = {w.lower() for w in _WORD.findall(joined)}
+    if len(_LATIN.findall(joined)) >= 3 and words & _ENGLISH:
         return "en"
     return current
 
 
+def _reply_note(reply_to: str | None) -> str:
+    """The quoted message of a WhatsApp reply, as the model sees it."""
+    if not reply_to:
+        return ""
+    if reply_to.startswith("image:"):
+        return f"[replying to the image you sent: {reply_to[6:]}] "
+    if reply_to.startswith("text:"):
+        _, who, quoted = reply_to.split(":", 2)
+        side = "your message" if who == "ours" else "their own earlier message"
+        return f"[replying to {side}: «{quoted}»] "
+    return "[replying to an older message] "
+
+
 def _inbound_text(m: StoredMessage) -> str:
+    return _reply_note(m.reply_to) + _inbound_body(m)
+
+
+def _inbound_body(m: StoredMessage) -> str:
     if m.kind == "audio":
         return f"[voice note] {m.text}" if m.text else "[voice note that could not be transcribed]"
     if m.kind in ("image", "document", "video"):
@@ -221,6 +258,13 @@ class TurnOutcome:
     guard_problems: list[list[str]] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)
     error: str | None = None
+    edited_out: list[str] = field(default_factory=list)  # sentences the editor removed
+    examples_used: int = 0  # Lily's past replies shown to the model (RAG)
+    # seconds per stage, logged as turn_timing (where a slow reply spends its time)
+    timings: dict[str, float] = field(default_factory=dict)
+
+    def add_time(self, stage: str, started: float) -> None:
+        self.timings[stage] = round(self.timings.get(stage, 0.0) + time.perf_counter() - started, 2)
 
 
 DepsProvider = Callable[[], Awaitable[ToolDeps]]
@@ -238,8 +282,10 @@ class Orchestrator:
         tool_logs: ToolLogStore,
         clock: Callable[[], datetime] = now_kuwait,
         system: list[dict[str, Any]] | None = None,
+        examples: ExampleIndex | None = None,
     ) -> None:
         self.model = model
+        self.examples = examples
         self.deps = deps
         self.store = conversations
         self.sender = sender
@@ -256,18 +302,34 @@ class Orchestrator:
     ) -> TurnOutcome | None:
         """One turn. With owner_update (the owner answered an alert / handed back): the bot writes
         the next message to the customer even though the customer wrote nothing new."""
+        turn_started = time.perf_counter()
+        outcome = await self._turn(conversation_id, owner_update, turn_started)
+        if outcome is not None:
+            outcome.add_time("total", turn_started)
+            log.info("turn_timing", conversation_id=str(conversation_id),
+                     tool_count=len(outcome.tool_calls), **outcome.timings)  # fmt: skip
+        return outcome
+
+    async def _turn(
+        self, conversation_id: UUID, owner_update: str | None, turn_started: float
+    ) -> TurnOutcome | None:
         conv = await self.store.get(conversation_id)
         if conv is None or conv.mode == ConversationMode.HUMAN:
             return None
         deps = await self.deps()
-        rules = await self._active_rules(deps)
+        settings = deps.catalog.settings
+        # Every read at once: each one is a database round trip, so in a row they add up.
+        rules, history, alerts, prior, holds, prices = await asyncio.gather(
+            self._active_rules(deps),
+            self.store.recent_messages(conv.id, int(settings.get("history_messages", 25))),
+            self.store.alerts_for(conv.id),
+            self.tool_logs.outputs_for(conv.id),
+            deps.holds.active_for_conversation(conv.id),
+            self._price_list(deps),
+        )
         if rules.bot_paused:
             log.info("bot_paused_no_reply", conversation_id=str(conv.id))
             return None  # owner rule: every chat waits for the owner
-        settings = deps.catalog.settings
-        history = await self.store.recent_messages(
-            conv.id, int(settings.get("history_messages", 25))
-        )
         if owner_update is None and (not history or history[-1].direction != "in"):
             return None  # already answered (e.g. a draft is waiting for the owner)
 
@@ -276,21 +338,34 @@ class Orchestrator:
         if language != conv.language:
             await self.store.set_fields(conv.id, language=language)
 
-        alerts = await self.store.alerts_for(conv.id)
         state = TurnState(
             conversation=conv, turn_id=uuid.uuid4(), draft=dict(conv.booking_draft or {}),
             stage=conv.stage, mode=conv.mode, language=language,
             escalated={a.reason for a in alerts if a.status == "open"}, rules=rules,
+            customer_texts=new_in,
+            sent_media={m.media_id for m in history
+                        if m.direction == "out" and m.media_id and not m.is_draft},
         )  # fmt: skip
         outcome = TurnOutcome(conv.id)
         executor = ToolExecutor(deps)
         try:
-            context = await self._turn_context(state, deps, alerts)
+            context = self._turn_context(state, deps, alerts, holds, prices)
+            outcome.add_time("load", turn_started)
+            if self.examples is not None and self.examples.enabled:
+                started = time.perf_counter()
+                found = await self.examples.similar(new_in)
+                outcome.add_time("examples", started)
+                outcome.examples_used = len(found)
+                if found:
+                    context += "\n" + examples_context(found)
             msgs = history_to_messages(history)
+            await attach_new_images(msgs, history)
             if owner_update is not None:
                 msgs.append({"role": "user", "content": TEAM_UPDATE.format(update=owner_update)})
             msgs.append({"role": "system", "content": context})
-            text = await self._run_with_guard(state, executor, deps, msgs, outcome)
+            # live prices count as a tool result: the guard accepts amounts from them
+            prior = [*prior, {"live_prices": [{"price": v} for v in prices.values()]}]
+            text = await self._run_with_guard(state, executor, deps, msgs, outcome, prior, holds)
             await self._missed_escalations(state, executor, outcome)
         except Exception as exc:  # noqa: BLE001 - never crash the webhook pipeline
             log.exception("turn_failed", conversation_id=str(conv.id), error=str(exc))
@@ -299,12 +374,14 @@ class Orchestrator:
             return outcome
 
         if text:
+            started = time.perf_counter()
             await self._deliver(state, settings, text, outcome)
+            outcome.add_time("send", started)
         return outcome
 
-    async def _run_with_guard(self, state, executor, deps, msgs, outcome) -> str | None:
-        prior = await self.tool_logs.outputs_for(state.conversation.id)
-        active = await deps.holds.active_for_conversation(state.conversation.id)
+    async def _run_with_guard(
+        self, state, executor, deps, msgs, outcome, prior, active
+    ) -> str | None:
         for attempt in range(2):
             text = await self._tool_loop(state, executor, deps, msgs, outcome)
             result = check_reply(text, GuardContext(
@@ -312,9 +389,11 @@ class Orchestrator:
                 availability=state.availability, quote_text=state.quote_text,
                 held_this_turn=state.held, has_active_hold=bool(active),
                 stage=state.stage, waiting_at_start=state.started_mode == "waiting_owner",
+                form_sent=state.form_sent,
+                has_address=any(state.draft.get(f) for f in ("block", "street", "house")),
             ))  # fmt: skip
             if result.ok:
-                return text
+                return await self._edit(state, deps, text, outcome)
             outcome.guard_problems.append(result.problems)
             log.warning("guard_failed", attempt=attempt + 1, problems=result.problems,
                         conversation_id=str(state.conversation.id))  # fmt: skip
@@ -352,7 +431,10 @@ class Orchestrator:
         for _ in range(max_calls + 2):
             started = time.perf_counter()
             reply = await self.model.create(config, self.system, msgs, TOOLS, tool_choice)
+            outcome.add_time("model", started)
+            logged = time.perf_counter()
             await self._log_model(state, reply, started)
+            outcome.add_time("db_log", logged)
             msgs.append({"role": "assistant", "content": reply.content})
             if not reply.tool_uses:
                 return reply.text
@@ -366,7 +448,9 @@ class Orchestrator:
                         True,
                     )
                 else:
+                    tool_started = time.perf_counter()
                     output, is_error = await executor.execute(state, tu["name"], tu.get("input"))
+                    outcome.add_time("tools", tool_started)
                 results.append({
                     "type": "tool_result", "tool_use_id": tu["id"],
                     "content": json.dumps(output, ensure_ascii=False, default=str),
@@ -376,6 +460,22 @@ class Orchestrator:
             if calls >= max_calls:
                 tool_choice = {"type": "none"}
         return ""
+
+    async def _edit(self, state, deps, text: str, outcome) -> str:
+        """Second pass: a fast model cuts sentences the customer did not ask for (editor.py)."""
+        settings = deps.catalog.settings
+        if not settings.get("reply_editor", True) or not needs_check(text):
+            return text
+        started = time.perf_counter()
+        config = ModelConfig(model=str(settings.get("model_light", "claude-haiku-5-5")),
+                             effort="low", max_tokens=2000)  # fmt: skip
+        result = await edit_reply(self.model, config, text, state.customer_texts, state.outputs)
+        outcome.add_time("editor", started)
+        if result.removed:
+            outcome.edited_out = result.removed
+            log.info("reply_edited", conversation_id=str(state.conversation.id),
+                     removed=result.removed)  # fmt: skip
+        return result.text
 
     async def _missed_escalations(self, state, executor, outcome) -> None:
         """A tool said 'escalate' but the model did not: raise it anyway (safety net)."""
@@ -434,21 +534,37 @@ class Orchestrator:
             return ActiveRules()
 
     # -------------------------------------------------------------------- turn context
-    async def _turn_context(self, state: TurnState, deps: ToolDeps, alerts) -> str:
+    async def _price_list(self, deps: ToolDeps) -> dict[str, str]:
+        """Live Shopify prices (cached in memory by PriceBook), so a price question is answered
+        in one step. Empty when Shopify cannot be read: the model then uses get_package_info."""
+        try:
+            prices = await deps.prices.prices()
+        except Exception as exc:  # noqa: BLE001 - the tools still give prices
+            log.warning("price_list_failed", error=str(exc))
+            return {}
+        cat = deps.catalog
+        names = {k: p.name_ar for k, p in cat.packages.items()}
+        names |= {a.key: a.name_ar for a in cat.addons.values()}
+        return {names.get(k, k): format(v, "f") for k, v in prices.items()}
+
+    def _turn_context(self, state: TurnState, deps: ToolDeps, alerts, holds, prices) -> str:
         now = self.clock().astimezone(KUWAIT_TZ)
         conv = state.conversation
         missing = DraftService(deps.catalog, deps.matcher, clock=self.clock).missing(state.draft)
-        holds = await deps.holds.active_for_conversation(conv.id)
         lines = [
             "<turn_context>",
             f"now: {now:%Y-%m-%d %H:%M} {WEEKDAYS_EN[now.weekday()]} (Asia/Kuwait)",
-            f"customer: {conv.customer_name or 'unknown name'}, WhatsApp {conv.phone}",
+            f"whatsapp_profile_name: {conv.customer_name or 'none'} (never use it to address "
+            "the customer)",
             f"reply_language: {'English' if state.language == 'en' else 'Kuwaiti Arabic'}",
             f"stage: {state.stage}",
             "booking_draft: " + json.dumps(
                 {k: v for k, v in state.draft.items() if k != "quote"}, ensure_ascii=False
             ),
             "missing_fields: " + (", ".join(missing) if missing else "none"),
+            "images_already_sent: " + (", ".join(sorted(state.sent_media)) or "none"),
+            "live_prices_kwd: " + (json.dumps(prices, ensure_ascii=False) if prices
+                                   else "unavailable, use get_package_info"),
         ]  # fmt: skip
         gift = state.draft.get("gift_from")
         if conv.role == "gift_recipient" and isinstance(gift, dict):
@@ -467,10 +583,13 @@ class Orchestrator:
         if state.mode == ConversationMode.WAITING_OWNER:
             lines.append(
                 "mode: WAITING FOR THE OWNER. The customer has already been told you are checking "
-                "with the team. Do not repeat that phrase. Answer only general questions (package "
-                "contents, policies, delivery windows, images) and promise nothing about the "
-                "pending request. check_availability, hold_slot, build_quote and "
-                "submit_for_payment are not available."
+                "with the team: never mention the pending request again unless the customer asks "
+                "about it. Answer their questions normally and briefly, and promise nothing about "
+                "the pending request. You may save the details they give (save_booking_details). "
+                "If they change the request so the pending question no longer applies (another "
+                "date that is not within 24 hours, another slot, a time inside the window), call "
+                "withdraw_owner_request and continue normally. check_availability, hold_slot, "
+                "build_quote and submit_for_payment are not available while waiting."
             )
         for a in open_alerts:
             lines.append(f"waiting_on_owner: {a.reason} — {a.summary}")
@@ -503,6 +622,44 @@ GIFT_COLLECT = {
     3: "the date and slot they prefer (check availability), their package choices, the "
     "preferred time and the delivery address",
 }
+
+
+# Pictures the customer sent since our last reply are shown to the model (screenshots of a
+# package, "ابي هذا" with a photo, payment receipts). Within the API's image limits.
+VISION_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                ".webp": "image/webp", ".gif": "image/gif"}  # fmt: skip
+MAX_IMAGE_BYTES = 3_700_000  # 5 MB after base64
+MAX_IMAGES = 3
+
+
+async def attach_new_images(msgs: list[dict[str, Any]], history: list[StoredMessage]) -> int:
+    """Adds the customer's new pictures to the last user message. Returns how many."""
+    if not msgs or msgs[-1]["role"] != "user" or not isinstance(msgs[-1]["content"], str):
+        return 0
+    new = history[_last_out(history) + 1 :]
+    files = [m.local_file for m in new
+             if m.direction == "in" and m.kind == "image" and m.local_file][-MAX_IMAGES:]  # fmt: skip
+    blocks = []
+    for f in files:
+        path = Path(f)
+        media_type = VISION_TYPES.get(path.suffix.lower())
+        if not media_type:
+            continue
+        try:
+            data = await asyncio.to_thread(path.read_bytes)
+        except OSError as exc:
+            log.warning("vision_read_failed", file=f, error=str(exc))
+            continue
+        if len(data) > MAX_IMAGE_BYTES:
+            continue
+        blocks.append({"type": "image", "source": {
+            "type": "base64", "media_type": media_type, "data": base64.b64encode(data).decode()}})  # fmt: skip
+    if blocks:
+        msgs[-1] = {
+            "role": "user",
+            "content": [*blocks, {"type": "text", "text": msgs[-1]["content"]}],
+        }
+    return len(blocks)
 
 
 def _last_out(history: list[StoredMessage]) -> int:

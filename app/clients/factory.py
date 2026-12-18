@@ -80,15 +80,16 @@ def build_clients(
     if settings.fake_external_clients:
         if settings.app_env == "prod":
             raise RuntimeError("FAKE_EXTERNAL_CLIENTS is for staging only, never with APP_ENV=prod")
-        # With WhatsApp credentials (e.g. Meta's free test number) staging talks to real WhatsApp;
-        # Shopify, payment and voice transcription stay faked (voice notes: "please type it").
+        # With WhatsApp credentials (e.g. Meta's free test number) staging talks to real WhatsApp,
+        # and with a transcription key it understands voice notes; Shopify and payment stay faked.
         real_wa = bool(settings.whatsapp_token and settings.whatsapp_phone_number_id)
+        real_voice = bool(_secret(settings.transcription_api_key))
         return Clients(
             booking=PostgresBookingRepository(session_factory),
             shopify=FakeShopifyClient(fake_shopify_prices()),
             payment=FakePaymentClient(),
             whatsapp=_real_whatsapp(settings) if real_wa else FakeWhatsAppClient(),
-            transcriber=FakeTranscriber(fail=True),
+            transcriber=_real_transcriber(settings) if real_voice else FakeTranscriber(fail=True),
         )
     return Clients(
         booking=PostgresBookingRepository(session_factory),

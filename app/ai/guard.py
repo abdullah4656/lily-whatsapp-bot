@@ -46,6 +46,14 @@ _FORBIDDEN = re.compile(
     rf"(?<![{_AR}])(?:ال)?(?:بوت|روبوت)(?![{_AR}])|ذكاء\s*اصطناعي",
     re.IGNORECASE,
 )
+# asking for the address or sending the form = collecting booking details
+_ASKS_DETAILS = re.compile(r"لاعتماد الطلب|القطعة|الشارع|المنزل|عنوانكم|العنوان\s*[:(؟?]")
+# the model talking ABOUT the customer or its own reasoning instead of TO the customer
+# (seen once after a screenshot: "الصورة ضيافة الورد، فسألتهم عن الفترة وبس.")
+_META = re.compile(
+    r"سألتهم|أسألهم|بسألهم|نسألهم|سألته|رديت عليهم|(?<![؀-ۿ])العميل(?:ة)?(?![؀-ۿ])|"
+    r"(?i:\bthe customer\b)|(?<![؀-ۿ])الصورة (?:هي |فيها |تبين )?(?:ضيافة|ستاند)"
+)
 _CONFIRMED = re.compile(
     r"تم\s*(?:تأكيد|تاكيد)|حجزكم\s*(?:مؤكد|مأكد|تأكد)|(?<![؀-ۿ])مؤكد(?![؀-ۿ])"
     r"|\bconfirmed\b|\bbooking is confirmed\b",
@@ -68,6 +76,9 @@ class GuardContext:
     has_active_hold: bool
     stage: str
     waiting_at_start: bool
+    # Client (2026-12-16): booking details only after the customer said yes (the form went out)
+    form_sent: bool = True
+    has_address: bool = False  # the customer already gave address details themselves
 
 
 @dataclass
@@ -137,6 +148,21 @@ def check_reply(text: str, ctx: GuardContext) -> GuardResult:
         r.problems.append(
             "availability: you said something is available without a check_availability result "
             "'available' in this turn. Call check_availability first, or do not claim it."
+        )
+
+    if not ctx.form_sent and not ctx.has_address and _ASKS_DETAILS.search(body):
+        r.problems.append(
+            "too early: the customer has not said yes to booking yet, so do not ask for the "
+            "address or booking details. Answer what they asked; after a yes, call "
+            "start_booking_form."
+        )
+
+    meta = _META.search(body)
+    if meta:
+        r.problems.append(
+            f"meta: remove '{meta.group(0)}'. Write only the message to the customer, speaking to "
+            "them directly (تقدرون، حابين); never describe the picture, the customer or your "
+            "reasoning."
         )
 
     m = _FORBIDDEN.search(body)

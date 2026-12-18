@@ -11,6 +11,7 @@ from app.ai.factory import Parts, build_ai_handler, build_parts
 from app.ai.orchestrator import ModelClient, Orchestrator
 from app.clients.factory import Clients
 from app.config import Settings
+from app.examples.store import Embedder, OpenAIEmbedder
 from app.jobs.alerts import AlertJobs
 from app.jobs.holds import ConversionHandler, HoldJobs
 from app.jobs.listener import HoldConversionListener
@@ -39,6 +40,20 @@ class Services:
     conversion: ConversionHandler | None = None
     jobs: JobRunner = field(default_factory=lambda: JobRunner([]))
     listener: HoldConversionListener | None = None
+
+
+def build_embedder(settings: Settings) -> Embedder | None:
+    """Embeddings for the reply examples: EMBEDDING_API_KEY, or the transcription key when both
+    use the same provider. None (no examples, the bot works as before) without a key."""
+    key = settings.embedding_api_key or (
+        settings.transcription_api_key
+        if settings.transcription_api_url.rstrip("/") == settings.embedding_api_url.rstrip("/")
+        else None
+    )
+    if key is None or not key.get_secret_value():
+        return None
+    return OpenAIEmbedder(key.get_secret_value(), settings.embedding_api_url,
+                          settings.embedding_model, settings.embedding_dimensions)  # fmt: skip
 
 
 def build_turn_handler(
@@ -73,7 +88,8 @@ def build_services(
         media_store = media_store or PostgresMediaStore(session_factory)
     media = MediaLibrary(media_store, clients.whatsapp, settings.media_dir)
     sender = Sender(clients.whatsapp, conversations, media)
-    parts = build_parts(settings, clients, conversations, media, session_factory)
+    parts = build_parts(settings, clients, conversations, media, session_factory,
+                        embedder=None if settings.use_fake_clients else build_embedder(settings))  # fmt: skip
     handler = build_turn_handler(settings, parts, conversations, sender, model)
     ingest = IngestService(
         conversations,
@@ -110,6 +126,7 @@ def build_services(
     owner.bot_settings = parts.bot_settings
     owner.refresh_knowledge = parts.knowledge.invalidate
     owner.media_dir = Path(settings.media_dir)
+    owner.examples = parts.examples  # drafts she edits become style examples
 
     jobs = JobRunner(
         [

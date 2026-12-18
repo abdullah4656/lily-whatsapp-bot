@@ -73,3 +73,20 @@ def test_staging_dry_run_can_use_real_whatsapp():
     s = Settings(_env_file=None, app_env="staging", use_fake_clients=False, fake_external_clients=True,
                  whatsapp_token="t", whatsapp_phone_number_id="1")  # fmt: skip
     assert isinstance(build_clients(s, sessions).whatsapp, RealWhatsAppClient)
+
+
+def test_staging_understands_voice_notes_once_a_key_is_set():
+    from pydantic import SecretStr
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.clients.factory import build_clients
+    from app.clients.transcriber import FakeTranscriber, RealTranscriber
+    from app.config import Settings
+
+    sessions = async_sessionmaker(create_async_engine("postgresql+asyncpg://x:y@localhost:1/z"))
+    s = Settings(
+        _env_file=None, app_env="staging", use_fake_clients=False, fake_external_clients=True
+    )
+    assert isinstance(build_clients(s, sessions).transcriber, FakeTranscriber)
+    s = s.model_copy(update={"transcription_api_key": SecretStr("k")})
+    assert isinstance(build_clients(s, sessions).transcriber, RealTranscriber)

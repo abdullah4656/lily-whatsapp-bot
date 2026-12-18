@@ -24,12 +24,19 @@ from app.booking.holds import HoldService
 from app.clients.whatsapp import OutsideWindowError, WhatsAppError
 from app.domain.enums import ConversationMode, EscalationReason, HoldType, Slot
 from app.domain.time import KUWAIT_TZ
+from app.examples.index import ExampleIndex
+from app.examples.store import Example
 from app.logging import log
 from app.owner.bot_settings import EDITABLE, BotSettingsStore
 from app.owner.notify import CustomerNotifier
 from app.owner.rules import Rule, RuleError, RuleKind, validate
 from app.owner.texts import DEEMA_RECEIVED, PAYMENT_LINK, lang
-from app.repositories.conversations import Alert, Conversation, ConversationStore
+from app.repositories.conversations import (
+    Alert,
+    Conversation,
+    ConversationStore,
+    StoredMessage,
+)
 from app.repositories.tool_logs import ToolLogStore
 from app.whatsapp.sender import Sender
 
@@ -73,6 +80,7 @@ class OwnerService:
         self.bot_settings: BotSettingsStore | None = None
         self.refresh_knowledge: Callable[[], None] | None = None
         self.media_dir: Path | None = None
+        self.examples: ExampleIndex | None = None  # drafts she edits become style examples
 
     # ------------------------------------------------------------------------ helpers
     def _background(self, coro: Coroutine[Any, Any, Any]) -> None:
@@ -363,7 +371,27 @@ class OwnerService:
             raise OwnerError(
                 409, "outside the 24h window: the draft can no longer be sent"
             ) from exc
+        if text and m.text and text.strip() != m.text.strip():
+            await self._learn_from_edit(m, text.strip())
         return {"sent": str(m.id)}
+
+    async def _learn_from_edit(self, draft: StoredMessage, final: str) -> None:
+        """The owner corrected the bot: her version becomes a style example (app/examples)."""
+        if self.examples is None or not self.examples.enabled:
+            return
+        try:
+            history = await self.store.recent_messages(draft.conversation_id, 30)
+            before = [x for x in history if x.created_at <= draft.created_at and x.id != draft.id]
+            asked: list[str] = []
+            for x in reversed(before):
+                if x.direction != "in":
+                    break
+                if x.text:
+                    asked.insert(0, x.text)
+            if asked:
+                await self.examples.add([Example("\n".join(asked), final, "owner_edit")])
+        except Exception as exc:  # noqa: BLE001 - learning never blocks sending
+            log.warning("learn_from_edit_failed", error=str(exc))
 
     async def approve_all_drafts(self, conversation_id: UUID) -> dict[str, Any]:
         await self._conv(conversation_id)

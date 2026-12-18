@@ -127,6 +127,8 @@ class Message(Base):
     wa_error: Mapped[Any] = mapped_column(JSONB)
     local_file: Mapped[str | None] = mapped_column(Text)
     author: Mapped[str | None] = mapped_column(Text)  # bot | owner | system (outbound only)
+    # inbound reply: what the quoted message was ("image:diyafa_rose_details", "text:…")
+    reply_to: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _now()
 
 

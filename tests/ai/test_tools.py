@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from app.ai.tools import DEFERRAL, TOOL_NAMES, TOOLS
 from app.domain.enums import FloorRule, Slot
 from app.repositories.fake_booking import FakeBooking
@@ -14,7 +16,7 @@ async def run(h, executor, name, inp=None, state=None):
 
 
 def test_tool_definitions_are_well_formed():
-    assert len(TOOLS) == 12 and len(set(TOOL_NAMES)) == 12
+    assert len(TOOLS) == 14 and len(set(TOOL_NAMES)) == 14
     for t in TOOLS:
         schema = t["input_schema"]
         assert schema["type"] == "object" and schema["additionalProperties"] is False
@@ -235,8 +237,80 @@ async def test_waiting_for_owner_disables_booking_tools(h, executor):
     assert not err
 
 
+async def test_customer_changed_date_withdraws_the_owner_question(h, executor):
+    out, _, state = await run(h, executor, "escalate_to_owner",
+                              {"reason": "under_24h", "summary": "باكر الصبح"})  # fmt: skip
+    assert state.mode == "waiting_owner"
+    out, err, state = await run(h, executor, "withdraw_owner_request",
+                                {"what_changed": "صار الخميس الياي"}, state)  # fmt: skip
+    assert not err and out["status"] == "withdrawn" and out["closed"] == ["under_24h"]
+    assert state.mode == "bot" and (await h.conversation()).mode == "bot"
+    [alert] = h.store.alerts
+    assert alert["status"] == "resolved" and alert["resolved_by"] == "bot"
+    assert "الخميس" in alert["owner_note"]
+    out, err, _ = await run(h, executor, "get_current_datetime", {}, state)
+    assert not err
+
+
+async def test_other_owner_questions_cannot_be_withdrawn(h, executor):
+    _, _, state = await run(h, executor, "escalate_to_owner",
+                            {"reason": "complaint", "summary": "تأخير"})  # fmt: skip
+    out, err, state = await run(h, executor, "withdraw_owner_request",
+                                {"what_changed": "x"}, state)  # fmt: skip
+    assert not err and out["status"] == "nothing_to_withdraw"
+    assert state.mode == "waiting_owner" and h.store.alerts[0]["status"] == "open"
+
+
+async def test_withdraw_keeps_waiting_while_another_question_is_open(h, executor):
+    _, _, state = await run(h, executor, "escalate_to_owner",
+                            {"reason": "under_24h", "summary": "باكر"})  # fmt: skip
+    _, _, state = await run(h, executor, "escalate_to_owner",
+                            {"reason": "hostess_request", "summary": "عاملة"}, state)  # fmt: skip
+    out, _, state = await run(h, executor, "withdraw_owner_request",
+                              {"what_changed": "الأسبوع الياي"}, state)  # fmt: skip
+    assert out["still_waiting_on"] == ["hostess_request"] and state.mode == "waiting_owner"
+
+
 async def test_every_call_is_logged(h, executor):
     await run(h, executor, "get_current_datetime")
     await run(h, executor, "get_delivery_fee", {"area": "السالمية"})
     assert [e.tool for e in h.tool_logs.entries] == ["get_current_datetime", "get_delivery_fee"]
     assert h.tool_logs.entries[1].output["fee"] == "3"
+
+
+# ---- fixed client messages, built by code (2026-12-16) ----------------------------------
+async def test_availability_says_the_clients_exact_text(h, executor):
+    out, _, _ = await run(h, executor, "check_availability",
+                          {"package": "stand_dafwa", "date": "2026-12-16", "slot": "evening"})  # fmt: skip
+    assert out["say"] == "ستاند دفوة يوم الأربعاء 16/12\nالفترة المسائية متوفر ✅\nحابين تحجزون؟"
+    h.booking.bookings.append(
+        FakeBooking("product-8811194319045", date(2026, 12, 20), Slot.MORNING)
+    )
+    out, _, _ = await run(h, executor, "check_availability",
+                          {"package": "stand_dafwa", "date": "2026-12-20", "slot": "morning"})  # fmt: skip
+    assert out["status"] == "package_booked"
+    assert out["say"] == "نعتذر منكم، هالباكج بهالفترة محجوز والله 💜"
+
+
+async def test_booking_form_needs_package_date_and_slot(h, executor):
+    out, _, state = await run(h, executor, "start_booking_form")
+    assert out["status"] == "incomplete" and not state.form_sent
+
+
+@pytest.mark.parametrize(
+    ("package", "lines"),
+    [("stand_naseem", []), ("ice_cream", []),
+     ("stand_dafwa", ["العبارات المطلوبة (5 كحد أقصى):"]),
+     ("diyafa_mawj", ["محلات الصواني (شوكولاتة، حلو عربي، موالح):", "العبارة (4 كلمات كحد أقصى):"])],
+)  # fmt: skip
+async def test_booking_form_is_the_clients_form(h, executor, package, lines):
+    state = await h.state()
+    await run(h, executor, "save_booking_details",
+              {"fields": {"package": package, "date": "2026-12-16", "slot": "evening"}}, state)  # fmt: skip
+    out, _, state = await run(h, executor, "start_booking_form", {}, state)
+    assert out["say"].split("\n") == [
+        "لاعتماد الطلب يرجى تعبئة البيانات التالية:", "",
+        "اليوم/التاريخ: الأربعاء 16/12", "الوقت: مسائي", "الساعة:",
+        "العنوان (المنطقة، القطعة، الشارع، المنزل، الدور):", *lines,
+    ]  # fmt: skip
+    assert state.form_sent and (await h.conversation()).booking_draft["form_sent"] is True

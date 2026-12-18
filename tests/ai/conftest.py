@@ -45,7 +45,6 @@ DAFWA_FIELDS = {
     "house": "7",
     "floor": "أرضي",
     "notes": "",
-    "drinks": ["موكا", "كرك"],
     "phrases": ["مبروك التخرج"],
 }
 
@@ -133,14 +132,17 @@ class Harness:
     async def conversation(self):
         return await self.store.get_or_create(PHONE, "Salwa")
 
-    async def customer(self, *texts: str, kind: str = "text"):
-        """The customer sends messages; then one debounced turn runs."""
+    async def customer(self, *texts: str, kind: str = "text", reply_to: str | None = None,
+                       local_file: str | None = None):  # fmt: skip
+        """The customer sends messages; then one debounced turn runs. reply_to / local_file:
+        a WhatsApp reply quoting one of our messages / a picture the customer sent."""
         conv = await self.conversation()
         for t in texts:
             self.clock.now += timedelta(seconds=5)
             await self.store.add_message(conv.id, "in", kind, text=t,
                                          wa_message_id=f"wamid.in.{next(self.seq)}",
-                                         created_at=self.clock.now)  # fmt: skip
+                                         created_at=self.clock.now, reply_to=reply_to,
+                                         local_file=local_file)  # fmt: skip
             await self.store.touch(conv.id, customer_at=self.clock.now)
         self.clock.now += timedelta(seconds=1)
         return await self.orch.handle_turn(conv.id)

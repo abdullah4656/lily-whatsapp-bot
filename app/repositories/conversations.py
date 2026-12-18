@@ -49,6 +49,7 @@ class StoredMessage:
     local_file: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     author: str | None = None  # outbound: bot | owner | system
+    reply_to: str | None = None  # inbound reply: "image:<media_id>" or "text:<quoted text>"
 
 
 @dataclass(frozen=True)
@@ -100,8 +101,13 @@ class ConversationStore(ABC):
         wa_status: str | None = None,
         created_at: datetime | None = None,
         author: str | None = None,
+        reply_to: str | None = None,
     ) -> StoredMessage | None:
         """None when wa_message_id was already stored (duplicate webhook delivery)."""
+
+    @abstractmethod
+    async def get_by_wa_id(self, wa_message_id: str) -> StoredMessage | None:
+        """The stored message with this WhatsApp id (what a customer's reply quotes)."""
 
     @abstractmethod
     async def update_message(self, message_id: UUID, **fields: Any) -> None: ...
@@ -207,7 +213,7 @@ class InMemoryConversationStore(ConversationStore):
 
     async def add_message(self, conversation_id, direction, kind, text=None, media_id=None,
                           wa_message_id=None, is_draft=False, local_file=None, wa_status=None,
-                          created_at=None, author=None) -> StoredMessage | None:  # fmt: skip
+                          created_at=None, author=None, reply_to=None) -> StoredMessage | None:  # fmt: skip
         if wa_message_id and any(m.wa_message_id == wa_message_id for m in self.messages.values()):
             return None
         m = StoredMessage(
@@ -223,9 +229,13 @@ class InMemoryConversationStore(ConversationStore):
             local_file=local_file,
             created_at=created_at or datetime.now(UTC),
             author=author,
+            reply_to=reply_to,
         )
         self.messages[m.id] = m
         return m
+
+    async def get_by_wa_id(self, wa_message_id: str) -> StoredMessage | None:
+        return next((m for m in self.messages.values() if m.wa_message_id == wa_message_id), None)
 
     async def update_message(self, message_id: UUID, **fields: Any) -> None:
         fields.pop("wa_error", None)
@@ -345,7 +355,7 @@ _CONV_COLS = (
 )
 _MSG_COLS = (
     "id, conversation_id, direction, kind, text, media_id, wa_message_id, is_draft, wa_status, "
-    "local_file, created_at, author"
+    "local_file, created_at, author, reply_to"
 )
 _SETTABLE = {
     "mode", "stage", "language", "booking_draft", "active_hold_id", "customer_name", "role",
@@ -411,17 +421,25 @@ class PostgresConversationStore(ConversationStore):
 
     async def add_message(self, conversation_id, direction, kind, text=None, media_id=None,
                           wa_message_id=None, is_draft=False, local_file=None, wa_status=None,
-                          created_at=None, author=None) -> StoredMessage | None:  # fmt: skip
+                          created_at=None, author=None, reply_to=None) -> StoredMessage | None:  # fmt: skip
         sql = _sql(
             "insert into bot.messages (conversation_id, direction, kind, text, media_id, wa_message_id, "
-            "is_draft, local_file, wa_status, created_at, author) values (:c, :d, :k, :t, :m, :w, :dr, "
-            f":lf, :ws, coalesce(:at, now()), :au) on conflict (wa_message_id) do nothing returning {_MSG_COLS}"
+            "is_draft, local_file, wa_status, created_at, author, reply_to) values (:c, :d, :k, :t, :m, "
+            ":w, :dr, :lf, :ws, coalesce(:at, now()), :au, :rt) on conflict (wa_message_id) do nothing "
+            f"returning {_MSG_COLS}"
         )
         params = {"c": conversation_id, "d": direction, "k": kind, "t": text, "m": media_id,
                   "w": wa_message_id, "dr": is_draft, "lf": local_file, "ws": wa_status, "at": created_at,
-                  "au": author}  # fmt: skip
+                  "au": author, "rt": reply_to}  # fmt: skip
         async with self._sessions() as s, s.begin():
             r = (await s.execute(sql, params)).first()
+        return _msg(r) if r else None
+
+    async def get_by_wa_id(self, wa_message_id: str) -> StoredMessage | None:
+        async with self._sessions() as s:
+            r = (await s.execute(
+                _sql(f"select {_MSG_COLS} from bot.messages where wa_message_id = :w"),
+                {"w": wa_message_id})).first()  # fmt: skip
         return _msg(r) if r else None
 
     async def update_message(self, message_id: UUID, **fields: Any) -> None:

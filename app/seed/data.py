@@ -14,8 +14,9 @@ from app.repositories.fake_booking import DAFWA_SHOPIFY_ID, NASEEM_SHOPIFY_ID
 # ---------------------------------------------------------------------------
 # Required fields (§4.5). Common to every package; per-package extras below.
 # ---------------------------------------------------------------------------
+# Client (2026-12-16): the booking form asks date, period, hour, address and phrases only.
+# The name comes from the WhatsApp profile; notes are optional (saved when the customer gives them).
 COMMON_FIELDS: list[str] = [
-    "customer_name",
     "phone",
     "date",
     "slot",
@@ -26,7 +27,6 @@ COMMON_FIELDS: list[str] = [
     "house",
     "floor",
     "stairs_wide",  # only asked when floor is not ground
-    "notes",
 ]
 GIFT_FIELDS: list[str] = ["sender_name", "recipient_name", "recipient_phone", "gift_case"]
 
@@ -43,9 +43,10 @@ CATALOG: list[dict[str, Any]] = [
         "floor_rule": "wide_stairs",
         "auto_bookable": True,
         "detail_media_id": "stand_naseem_details",
-        "required_fields": COMMON_FIELDS + ["drinks"],
+        # the drinks are set by Lily Service, the customer does not choose them
+        "required_fields": COMMON_FIELDS,
         "rules": {
-            "contents": "4 cold drinks (8L), 20 cups, stand + 180cm mirror (fixed)",
+            "contents": "4 cold drinks (8L, set by Lily Service), 20 cups, stand + 180cm mirror (fixed)",
             "phrases_allowed": False,
             "extras": "cold cups only",
             "linked_with": "stand_dafwa",
@@ -61,9 +62,12 @@ CATALOG: list[dict[str, Any]] = [
         "floor_rule": "wide_stairs",
         "auto_bookable": True,
         "detail_media_id": "stand_dafwa_details",
-        "required_fields": COMMON_FIELDS + ["drinks", "phrases"],
+        # Client (2026-12-16): fixed drinks, the customer does not choose them
+        "required_fields": COMMON_FIELDS + ["phrases"],
         "rules": {
-            "contents": "4 hot drinks (8L), 20 cups",
+            "contents": "4 thermoses x 2L = 8L (about 60 cups), 20 cups included",
+            "drinks_fixed": ["كرك", "سبانش لاتيه", "كاسترد", "هوت شوكليت"],
+            "own_cups_allowed": True,
             "max_phrases": 5,
             "cards_total": 20,
             "linked_with": "stand_naseem",
@@ -355,6 +359,8 @@ SETTINGS: dict[str, Any] = {
     "ai_disclosure_policy": "dont_volunteer_dont_deny",  # [CLIENT DECISION]
     "model_main": "claude-sonnet-5-5",
     "model_light": "claude-haiku-5-5",
+    # second pass that cuts sentences the customer did not ask for (app/ai/editor.py)
+    "reply_editor": True,
     # Effort for the main model (low | medium | high). Low suits chat; raise only if the
     # Phase 8 conversation tests show a quality gain.
     "model_effort": "low",

@@ -392,3 +392,25 @@ async def test_refused_saved_image_id_is_uploaded_again(tmp_path):
     (sent,) = [m for m in wa.sent if m.kind == "image"]
     assert sent.payload["media_id"] != "WA123"
     assert (await media.item("prices")).wa_media_id == sent.payload["media_id"]
+
+
+async def test_reply_to_our_image_is_remembered(store, wa, tmp_path, payload):
+    # Client (2026-12-16): "ابي هذا" as a reply to the Rose image means Diyafa Rose
+    conv = await store.get_or_create("+96550000000", "سلوى")
+    await store.add_message(conv.id, "out", "image", media_id="diyafa_rose_details",
+                            wa_message_id="wamid.OUR_ROSE")  # fmt: skip
+    body = payload("text")
+    msg = body["entry"][0]["changes"][0]["value"]["messages"][0]
+    msg["text"]["body"] = "ابي هذا"
+    msg["context"] = {"from": "15551821587", "id": "wamid.OUR_ROSE"}
+    ing = ingest_with(store, wa, tmp_path, Recorder())
+    stored = await ing.handle_message(parse_webhook(body).messages[0])
+    assert stored.reply_to == "image:diyafa_rose_details"
+
+
+async def test_reply_to_a_message_the_bot_never_saw(store, wa, tmp_path, payload):
+    body = payload("text")
+    body["entry"][0]["changes"][0]["value"]["messages"][0]["context"] = {"id": "wamid.GONE"}
+    ing = ingest_with(store, wa, tmp_path, Recorder())
+    stored = await ing.handle_message(parse_webhook(body).messages[0])
+    assert stored.reply_to == "unknown"

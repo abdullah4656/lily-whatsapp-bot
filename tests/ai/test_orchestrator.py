@@ -22,18 +22,23 @@ GREETING = "أهلاً وسهلاً حياكم الله ✨\nعلى أي باك�
 def test_system_prompt_is_cached_and_clean():
     system = load_system()
     assert system[-1]["cache_control"] == {"type": "ephemeral"}
-    prompt = system[0]["text"]
-    for section in ("role", "language_and_tone", "hard_rules", "tool_rules", "workflow",
-                    "timing", "gifts", "escalation", "policies_and_phrases", "soft_skills"):  # fmt: skip
+    prompt, knowledge = system[0]["text"], system[1]["text"]
+    for section in ("role", "core_behaviour", "hard_rules", "tool_rules", "images",
+                    "booking_flow", "timing", "gifts", "escalation", "language"):  # fmt: skip
         assert f"<{section}>" in prompt and f"</{section}>" in prompt
-    full = prompt + system[1]["text"]
-    # No prices, no media tags, no Python cropping, no old windows (spec §7 "Remove")
+    assert knowledge.startswith("<knowledge>")
+    full = "".join(b["text"] for b in system)
+    # No prices (they come live from Shopify), no media tags, no old windows (spec §7 "Remove")
     import re
 
     assert not re.search(r"\d+\s*(?:KWD|دك)", full)
     assert "Python" in prompt  # only in the rule that forbids the word
     assert "[SEND_MEDIA:" not in full and "6 to 8 AM" not in full and "2 to 6 PM" not in full
-    assert "نعتذر منكم والله، أسعارنا ثابتة 💜" in prompt
+    assert "نعتذر منكم والله، أسعارنا ثابتة 💜" in knowledge
+    # Client (2026-12-16): Dafwa drinks are fixed, one escalation phrase, no old phrases
+    assert "كرك، سبانش لاتيه، كاسترد، هوت شوكليت" in knowledge
+    assert "دقايق أتأكد لكم من المسؤولة وأرد لكم خبر 💜" in prompt
+    assert "ثواني أراجع المسؤول" not in full and "كابتشينو" not in knowledge
 
 
 async def test_greeting_sends_text_then_image(h):
@@ -260,7 +265,59 @@ def test_history_to_messages():
     [(["Hi, how much is it?"], "ar", "en"), (["هلا والله"], "en", "ar"),
      (["ok"], "ar", "ar"), (["👍"], "en", "en"), (["أبي Dafwa stand"], "ar", "ar"),
      (["bot.lilyserve.com/inbox"], "ar", "ar"), (["https://lilyserve.com/x"], "ar", "ar"),
-     (["see www.example.com please"], "ar", "en")],
+     (["see www.example.com please"], "ar", "en"), (["fsdc", "dscx"], "ar", "ar"),
+     (["abi a7jz bukra"], "ar", "ar"), (["Done"], "ar", "en"), (["wrefd"], "en", "en")],
 )  # fmt: skip
 def test_detect_language(texts, current, expected):
     assert detect_language(texts, current) == expected
+
+
+def test_reply_quotes_are_shown_to_the_model():
+    from dataclasses import replace
+
+    rose = replace(_m("in", text="ابي هذا"), reply_to="image:diyafa_rose_details")
+    quoted = replace(_m("in", text="إي"), reply_to="text:ours:حابين تحجزون؟")
+    msgs = history_to_messages([rose, quoted])
+    assert msgs[0]["content"] == (
+        "[replying to the image you sent: diyafa_rose_details] ابي هذا\n"
+        "[replying to your message: «حابين تحجزون؟»] إي"
+    )
+
+
+async def test_new_customer_pictures_go_to_the_model(tmp_path):
+    from dataclasses import replace
+
+    from app.ai.orchestrator import attach_new_images
+
+    old = tmp_path / "old.jpg"
+    old.write_bytes(b"OLD")
+    new = tmp_path / "new.jpg"
+    new.write_bytes(b"NEW")
+    doc = tmp_path / "x.pdf"
+    doc.write_bytes(b"%PDF")
+    history = [
+        replace(_m("in", "image"), local_file=str(old)),
+        _m("out", text="هلا"),
+        replace(_m("in", "image", "ابي هذا"), local_file=str(new)),
+        replace(_m("in", "document"), local_file=str(doc)),
+    ]
+    msgs = history_to_messages(history)
+    assert await attach_new_images(msgs, history) == 1  # only the picture after our reply
+    blocks = msgs[-1]["content"]
+    assert blocks[0]["source"]["data"] == "TkVX"  # base64 of b"NEW"
+    assert blocks[0]["source"]["media_type"] == "image/jpeg"
+    assert blocks[-1]["type"] == "text" and "ابي هذا" in blocks[-1]["text"]
+
+
+async def test_missing_or_huge_pictures_are_skipped(tmp_path):
+    from dataclasses import replace
+
+    from app.ai.orchestrator import MAX_IMAGE_BYTES, attach_new_images
+
+    big = tmp_path / "big.jpg"
+    big.write_bytes(b"0" * (MAX_IMAGE_BYTES + 1))
+    history = [replace(_m("in", "image"), local_file=str(big)),
+               replace(_m("in", "image"), local_file=str(tmp_path / "gone.jpg"))]  # fmt: skip
+    msgs = history_to_messages(history)
+    assert await attach_new_images(msgs, history) == 0
+    assert isinstance(msgs[-1]["content"], str)

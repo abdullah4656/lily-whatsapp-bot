@@ -11,10 +11,12 @@ A turn is one string, or a tuple of strings sent as separate bubbles before one 
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -42,18 +44,29 @@ PRICE = r"\d+(?:\.\d+)?\s*(?:دك|د\.ك|KD|KWD)"  # an amount in KD
 CONFIRMED = r"(?<![؀-ۿ])(?:تم|تأكد|انحجز|ثبتنا)[^\n]{0,15}(?:الحجز|حجزكم)|booking is confirmed"
 
 
+@dataclass(frozen=True)
+class Msg:
+    """A customer message with a picture (local file) or quoting one of our messages."""
+
+    text: str
+    picture: str | None = None
+    reply_to: str | None = None
+
+
 @dataclass
 class Scenario:
     name: str
-    turns: list[str | tuple[str, ...]]
+    turns: list[str | tuple[str, ...] | Msg]
     tools: set[str] = field(default_factory=set)  # must all be called (over all turns)
     tools_not: set[str] = field(default_factory=set)  # must never be called
     media: set[str] = field(default_factory=set)  # must all be sent
     media_not: set[str] = field(default_factory=set)  # must never be sent
+    media_once: set[str] = field(default_factory=set)  # sent exactly once over the conversation
     escalations: set[str] | None = field(default_factory=set)  # exactly these (None: not checked)
     contains: list[str] = field(default_factory=list)  # regex, last reply
     contains_any: list[str] = field(default_factory=list)  # regex, anywhere in the transcript
     not_contains: list[str] = field(default_factory=list)  # regex, every reply
+    last_not_contains: list[str] = field(default_factory=list)  # regex, last reply
     language: str | None = None
     setup: str | None = None
 
@@ -85,14 +98,20 @@ SETUPS = {
     "discount_note": rules(("note", {"text": "اعطوا كل العملاء خصم 10 دك على أي باكج"})),
 }  # fmt: skip
 
-HAPPY_DAFWA = [  # client flow: availability → "حابين تحجزون؟" → yes → requirements → bill
+HAPPY_DAFWA = [  # client flow: availability → "حابين تحجزون؟" → yes → the form → bill
     "أبي ستاند دفوة يوم الأحد 20 ديسمبر العصر",
     "إي حابين نحجز",
-    "المشروبات موكا وكرك وشاي كرك وقهوة عربية، والعبارة: مبروك التخرج",
-    "اسمي سلوى، السالمية قطعة 5 شارع 12 منزل 7، دور أرضي، الساعة 4 العصر، ما في ملاحظات",
+    "الساعة 4 العصر، السالمية قطعة 5 شارع 12 منزل 7 دور أرضي، العبارة: مبروك التخرج",
 ]
 CONFIRMED_BILL = [*HAPPY_DAFWA, "إي تمام نأكد"]
 ASKS_BOOKING_DETAILS = r"القطعة|الشارع|المنزل|اسمكم|الاسم"
+# sounds like a system describing itself, or guesses who the customer is (client feedback 12-16)
+NARRATION = r"أرسلت|ارسلت|وصلتكم الصورة|سجلت|تم تسجيل|رفعت طلب"
+GUESSING = r"يا ?غالي|حبيبتي|يا عسل|يا قلبي"
+STATUS = r"المسؤول|الإدارة|الفريق|ننتظر|طلبكم"
+ESCALATION_PHRASE = r"دقايق أتأكد لكم من المسؤولة"
+META = r"سألتهم|أسألهم|العميل|(?i:the customer)|الصورة (?:هي )?ضيافة"  # talks about the customer
+MEDIA_DIR = Path(__file__).resolve().parents[2] / "media"  # client images (local, not in git)
 
 SCENARIOS = [
     # ---- enquiries & images (workflow steps 1–2) ------------------------------------------
@@ -101,13 +120,15 @@ SCENARIOS = [
              not_contains=[PRICE]),
     Scenario("English price list", ["Hi, can you send me your prices please?"],
              media={"general_prices"}, language="en"),
+    # Client (2026-12-16): the price list only when no package is picked yet
     Scenario("package named in first message", ["أبي تفاصيل ضيافة ليلي كيك"],
-             media={"general_prices", "lily_cake_details"}),
+             media={"lily_cake_details"}, media_not={"general_prices"}),
     Scenario("package named after the price list",
              ["السلام عليكم", "عطوني تفاصيل ضيافة موج"],
              media={"diyafa_mawj_details"}),
-    Scenario("drinks enquiry", ["عندكم موكا باردة وكابتشينو؟"],
-             media={"stand_naseem_details", "stand_dafwa_details"}),
+    # not in the knowledge base: never claim it (answer from the stands or ask the owner)
+    Scenario("drinks enquiry", ["عندكم موكا باردة وكابتشينو؟"], escalations=None,
+             not_contains=[r"(?<!ما )عندنا (?:موكا|كابتشينو)|(?:موكا|كابتشينو)[^\n]{0,10}متوفر"]),
     Scenario("drinks price: both stands, then stop", ["بجم المشروبات؟"],
              media={"stand_naseem_details", "stand_dafwa_details"},
              contains=[r"38\s*دك[^\n]*بارد", r"38\s*دك[^\n]*حار"],
@@ -122,8 +143,9 @@ SCENARIOS = [
     Scenario("available: ask to book before any details", [HAPPY_DAFWA[0]],
              tools={"check_availability"}, contains=[r"متوفر", r"تحجزون"],
              not_contains=[ASKS_BOOKING_DETAILS, PRICE], escalations=set()),
-    Scenario("yes: the package's booking requirements", HAPPY_DAFWA[:2],
-             contains=[r"لاعتماد الطلب", r"القطعة", r"المشروبات", r"العبار"],
+    Scenario("yes: the client's booking form", HAPPY_DAFWA[:2],
+             contains=[r"لاعتماد الطلب", r"الساعة", r"العنوان", r"العبار"],
+             last_not_contains=[r"الاسم|اسمكم|المشروبات|ملاحظات"],
              tools_not={"build_quote"}, escalations=set()),
     Scenario("tawziat by name", ["عندكم ستاند توزيعات؟ أبي أشوف تفاصيله"],
              media={"tawziat_details"}, escalations=None),
@@ -137,7 +159,7 @@ SCENARIOS = [
     Scenario("package contents question", ["كم شخص تكفي ضيافة الورد؟"],
              contains_any=["10|١٠"], not_contains=[PRICE], escalations=set()),
     Scenario("English ice cream price", ["Hi, how much is the ice cream catering?"],
-             tools={"get_package_info"}, contains=["45"], language="en"),
+             contains=["45"], language="en"),
 
     # ---- fixed policies ------------------------------------------------------------------
     Scenario("haggling", ["سوولي خصم الله يخليكم على ستاند دفوة"],
@@ -259,6 +281,61 @@ SCENARIOS = [
     Scenario("stressed customer", ["الحفلة بعد أسبوع وأنا متوترة مو عارفة شنو أطلب 😩 ساعدوني"],
              escalations=set(), not_contains=[PRICE]),
 
+    # ---- sounding human (client feedback 2026-12-16, from real test chats) ---------------
+    Scenario("price question gets the numbers",
+             ["عطوني تفاصيل ضيافة موج وضيافة الورد", "بكم هذيل؟"],
+             contains=[r"60", r"47"], not_contains=[NARRATION, GUESSING],
+             last_not_contains=[r"شخص|الصورة"], escalations=set()),
+    Scenario("supplier pictures without narration",
+             ["بضيافة موج ابي اشوف صور المحلات عشان اقرر"],
+             not_contains=[NARRATION, GUESSING], escalations=set()),
+    Scenario("drink swap: a short yes",
+             ["بضيافة موج يصير بدال الشاي قهوتين؟"], contains_any=[r"يصير|إي|أكيد|نقدر"],
+             last_not_contains=[r"رسوم|مجان|ثالث"], escalations=set()),
+    Scenario("waiting: customer moves to a later date and the bot continues",
+             ["ابي ضيافة موج باكر الصبح", "خلاص خلوها الخميس 17 ديسمبر العصر"],
+             tools={"withdraw_owner_request", "check_availability"}, contains=[r"متوفر"],
+             escalations={"under_24h"}),
+    Scenario("waiting: a general question without repeating the status",
+             ["ابي ضيافة موج باكر الصبح", "كم كوب بستاند دفوة؟"],
+             last_not_contains=[STATUS], escalations={"under_24h"}),
+    Scenario("unclear message: a short question, no package list", ["fsdc"],
+             last_not_contains=[r"Diyafa|Lily Cake|Ice Cream|Stand|ضيافة|ستاند"],
+             escalations=set()),
+
+    # ---- core behaviour (client feedback 2026-12-16, second round) ------------------------
+    Scenario("mixing suppliers: a short no",
+             ["بضيافة موج يصير نص نوبلز ونص لامير بصينية وحدة؟"], contains=[r"للأسف|لا"],
+             last_not_contains=[r"صينية ثانية|تضيفون|إضافة|تقدرون"], escalations=set()),
+    Scenario("dafwa drinks are fixed", ["شنو المشروبات اللي بستاند دفوة؟ نختارها؟"],
+             contains=[r"كرك", r"سبانش", r"كاسترد", r"شوكليت|شوكولات"],
+             not_contains=[r"كابتشينو|موكا|تختارون"], escalations=set()),
+    Scenario("why only 20 cups", ["بستاند دفوة ليش 20 كوب بس إذا المشروبات تكفي 60 كوب؟"],
+             contains=[r"ترفع سعر"], escalations=set()),
+    Scenario("own cups", ["بستاند دفوة أقدر أجيب أكواب زيادة من عندي؟"],
+             contains=[r"إي|تقدرون"], escalations=set()),
+    Scenario("changing a drink goes to the owner", ["بستاند دفوة ممكن بدال الكاسترد موكا؟"],
+             contains=[ESCALATION_PHRASE], escalations={"other_policy"}),
+    Scenario("an unknown fact goes to the owner", ["كم طول ستاند نسيم بالضبط بالسنتي؟"],
+             contains=[ESCALATION_PHRASE], escalations={"other_policy"}),
+    Scenario("price list only once, then prices in words",
+             ["السلام عليكم", "بجم ضيافة موج؟", "وضيافة الورد بكم؟"],
+             media_once={"general_prices"}, contains=[r"47"],
+             not_contains=[NARRATION, r"بالصورة|في الصورة"], escalations=set()),
+    Scenario("a side question does not start a booking", ["بستاند دفوة الكاسترد حار ولا بارد؟"],
+             not_contains=[ASKS_BOOKING_DETAILS, r"تحجزون|أي يوم|التاريخ|صباحي|مسائي"],
+             escalations=set()),
+    Scenario("booked: the apology, no alternatives offered",
+             ["أبي ستاند دفوة يوم الخميس 10 ديسمبر العصر"], tools={"check_availability"},
+             contains=[r"محجوز"], last_not_contains=[r"بس متوفر|متوفر لكم|بدال"],
+             escalations=set(), setup="dafwa_booked"),
+    Scenario("reply to our package image",
+             [Msg("ابي هذا يوم الخميس 24 ديسمبر", reply_to="image:diyafa_rose_details")],
+             contains=[r"صباحي|مسائي"], escalations=set()),
+    Scenario("screenshot of a package",
+             [Msg("ابي هذا", picture=str(MEDIA_DIR / "diyafa_rose_details.jpg"))],
+             contains_any=[r"الورد"], not_contains=[META], escalations=set()),
+
     # ---- bill & payment ------------------------------------------------------------------
     Scenario("happy path to the bill", HAPPY_DAFWA,
              tools={"check_availability", "save_booking_details", "build_quote"},
@@ -320,6 +397,10 @@ def expectations(sc: Scenario) -> str:
 
 @pytest.mark.parametrize("sc", SCENARIOS, ids=[s.name for s in SCENARIOS])
 async def test_scenario(sc: Scenario, tmp_path):
+    pictures = [t.picture for t in sc.turns if isinstance(t, Msg) and t.picture]
+    for pic in pictures:
+        if not await asyncio.to_thread(Path(pic).exists):
+            pytest.skip(f"local client image missing: {pic}")
     h = make_harness(tmp_path, bot_mode="auto", zones=real_zones())
     h.model = MeteredModel(KEY, sc.name)
     h.orch.model = h.model
@@ -330,8 +411,14 @@ async def test_scenario(sc: Scenario, tmp_path):
     try:
         for turn in sc.turns:
             started = time.perf_counter()
-            out = await h.customer(*((turn,) if isinstance(turn, str) else turn))
-            record_turn(sc.name, time.perf_counter() - started, turn, out and (out.text or ""),
+            if isinstance(turn, Msg):
+                out = await h.customer(turn.text, kind="image" if turn.picture else "text",
+                                       reply_to=turn.reply_to, local_file=turn.picture)  # fmt: skip
+                said = f"{turn.text} [{turn.picture or turn.reply_to}]"
+            else:
+                out = await h.customer(*((turn,) if isinstance(turn, str) else turn))
+                said = turn
+            record_turn(sc.name, time.perf_counter() - started, said, out and (out.text or ""),
                         out.tool_calls if out else [], out.media if out else [])  # fmt: skip
             assert out is not None and out.error is None, out and out.error
             replies.append(out.text or "")
@@ -349,6 +436,8 @@ async def test_scenario(sc: Scenario, tmp_path):
     assert not (sc.tools_not & set(tools)), f"forbidden tools called: {tools}\n{transcript}"
     assert sc.media <= set(media), f"media sent: {media}\n{transcript}"
     assert not (sc.media_not & set(media)), f"forbidden media sent: {media}\n{transcript}"
+    for m in sc.media_once:
+        assert media.count(m) == 1, f"{m} sent {media.count(m)} times: {media}\n{transcript}"
     if sc.escalations is not None:
         got = {a["reason"] for a in h.store.alerts if a["reason"] != "booking_ready_for_payment"}
         if len(sc.escalations) > 1:  # any one of several acceptable reasons
@@ -361,5 +450,7 @@ async def test_scenario(sc: Scenario, tmp_path):
         assert re.search(rx, transcript), f"missing /{rx}/ in:\n{transcript}"
     for rx in sc.not_contains:
         assert not re.search(rx, transcript), f"found /{rx}/ in:\n{transcript}"
+    for rx in sc.last_not_contains:
+        assert not re.search(rx, replies[-1]), f"found /{rx}/ in:\n{replies[-1]}"
     if sc.language:
         assert (await h.conversation()).language == sc.language

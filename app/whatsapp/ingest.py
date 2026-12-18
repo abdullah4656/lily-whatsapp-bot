@@ -101,6 +101,7 @@ class IngestService:
         stored = await self.store.add_message(
             conv.id, "in", m.kind, text=m.text, media_id=m.media_id,
             wa_message_id=m.wa_message_id, created_at=m.timestamp,
+            reply_to=await self._quoted(m.reply_to),
         )  # fmt: skip
         if stored is None:
             log.info("duplicate_message", wa_message_id=m.wa_message_id)
@@ -124,6 +125,22 @@ class IngestService:
         if conv.mode != ConversationMode.HUMAN and m.starts_turn:
             self.debouncer.touch(conv.id)
         return stored
+
+    async def _quoted(self, wa_message_id: str | None) -> str | None:
+        """What a WhatsApp reply quotes, so "ابي هذا" on our Rose image means Diyafa Rose."""
+        if not wa_message_id:
+            return None
+        try:
+            q = await self.store.get_by_wa_id(wa_message_id)
+        except Exception as exc:  # noqa: BLE001 - the message is saved without it
+            log.warning("reply_lookup_failed", error=str(exc))
+            return None
+        if q is None:
+            return "unknown"  # older than the bot, or never stored
+        who = "ours" if q.direction == "out" else "theirs"
+        if q.media_id and q.direction == "out":
+            return f"image:{q.media_id}"
+        return f"text:{who}:{(q.text or f'[{q.kind}]')[:120]}"
 
     async def _owner_command(self, m: InboundMessage) -> None:
         """#pause deema, #note … from the owner's WhatsApp (app/owner/commands.py)."""

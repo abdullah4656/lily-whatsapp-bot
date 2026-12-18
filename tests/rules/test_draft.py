@@ -49,7 +49,6 @@ def test_happy_path_dafwa(svc):
         {
             "package": "stand_dafwa",
             **ADDRESS,
-            "drinks": ["موكا", "كرك"],
             "phrases": ["مبروك التخرج"],
         },
     )
@@ -58,9 +57,24 @@ def test_happy_path_dafwa(svc):
     assert r.draft["area"] == "السالمية"
 
 
+@pytest.mark.parametrize("package", ["stand_dafwa", "stand_naseem"])
+def test_stand_drinks_are_fixed(svc, package):
+    # Client (2026-12-16): the customer does not choose the drinks
+    r = svc.save({}, {"package": package, "drinks": ["كابتشينو"]})
+    assert r.rejected == [{"field": "drinks", "reason": f"not_allowed_for_{package}"}]
+    assert "drinks" not in r.missing
+
+
+def test_name_and_notes_are_not_asked(svc):
+    # the name comes from the WhatsApp profile; notes are optional
+    address = {k: v for k, v in ADDRESS.items() if k not in ("customer_name", "notes")}
+    r = svc.save({}, {"package": "stand_dafwa", **address, "phrases": ["x"]})
+    assert r.missing == []
+
+
 def test_missing_lists_what_to_ask(svc):
     r = svc.save({}, {"package": "lily_cake", "date": "2026-12-20"})
-    assert {"customer_name", "slot", "area", "cakes", "phrases", "circle_phrase"} <= set(r.missing)
+    assert {"slot", "preferred_time", "area", "cakes", "phrases", "circle_phrase"} <= set(r.missing)
     assert "stairs_wide" not in r.missing
 
 

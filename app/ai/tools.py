@@ -47,12 +47,19 @@ SYSTEM_ONLY_REASONS = {
 MEDIA_IDS = [m["id"] for m in MEDIA]
 
 # Deferral phrases (spec §7). Said once, right after escalating.
+# Client (2026-12-16): one short phrase for every escalation.
 DEFERRAL = {
-    "general": "ثواني أراجع المسؤول ونرجع نأكد لكم خبر على طول 🙏",
-    "stand": "حاضر، دقايق أتأكد لكم من توفر الستاند مع الإدارة وأردلكم خبر 💜",
+    "general": "دقايق أتأكد لكم من المسؤولة وأرد لكم خبر 💜",
+    "stand": "دقايق أتأكد لكم من المسؤولة وأرد لكم خبر 💜",
     "en": "Give me just a moment to double-check this with our team and get right back to you 🙏",
 }
 _STAND_REASONS = {EscalationReason.OUTSIDE_WINDOW_TIME, EscalationReason.PERIOD_FULL}
+# Questions about the requested date/slot/time: they no longer apply when the customer changes it.
+WITHDRAWABLE = {
+    EscalationReason.UNDER_24H.value,
+    EscalationReason.PERIOD_FULL.value,
+    EscalationReason.OUTSIDE_WINDOW_TIME.value,
+}
 
 # [TODO-CLIENT: approve wording]
 PAYMENT_SAY = {
@@ -69,6 +76,39 @@ PAYMENT_SAY = {
 
 WEEKDAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+# Fixed messages from the client (2026-12-15/16), built by code so their wording never drifts.
+PERIOD_AR = {"morning": ("الصباحية", "صباحي"), "evening": ("المسائية", "مسائي")}
+SLOT_EN = {"morning": "morning", "evening": "evening"}
+BOOKED_SAY = {"ar": "نعتذر منكم، هالباكج بهالفترة محجوز والله 💜",
+              "en": "Sorry, this package is already booked for that period 💜"}  # fmt: skip
+FORM_LINES = {  # the package's own lines of the booking form
+    "stand_naseem": [],
+    "ice_cream": [],
+    "stand_dafwa": ["العبارات المطلوبة (5 كحد أقصى):"],
+    "lily_cake": ["نوعين الكيك:", "العبارات المطلوبة (5 كحد أقصى):", "عبارة الدائرة:"],
+    "diyafa_mawj": ["محلات الصواني (شوكولاتة، حلو عربي، موالح):", "العبارة (4 كلمات كحد أقصى):"],
+    "diyafa_rose": ["محلات الصواني (شوكولاتة، موالح):", "عبارة أو صورة الإطار:"],
+}
+
+
+def available_say(name: str, day: date, slot: str, language: str) -> str:
+    if language == "en":
+        return (f"{name} on {WEEKDAYS_EN[day.weekday()]} {day.day}/{day.month}\n"
+                f"The {SLOT_EN[slot]} period is available ✅\nWould you like to book?")  # fmt: skip
+    return (f"{name} يوم {WEEKDAYS_AR[day.weekday()]} {day.day}/{day.month}\n"
+            f"الفترة {PERIOD_AR[slot][0]} متوفر ✅\nحابين تحجزون؟")  # fmt: skip
+
+
+def booking_form(package: str, day: date, slot: str) -> str:
+    lines = ["لاعتماد الطلب يرجى تعبئة البيانات التالية:", "",
+             f"اليوم/التاريخ: {WEEKDAYS_AR[day.weekday()]} {day.day}/{day.month}",
+             f"الوقت: {PERIOD_AR[slot][1]}", "الساعة:",
+             "العنوان (المنطقة، القطعة، الشارع، المنزل، الدور):",
+             *FORM_LINES.get(package, [])]  # fmt: skip
+    return "\n".join(lines)
+
+
 SLOT_AR = {Slot.MORNING: "صباحاً", Slot.EVENING: "مساءً"}
 
 
@@ -217,6 +257,24 @@ TOOLS: list[dict[str, Any]] = [
             ["reason", "summary"],
         ),  # fmt: skip
     },
+    {
+        "name": "start_booking_form",
+        "description": "ONLY when the customer said yes to booking (after the availability "
+        "message). Needs package, date and slot saved. Returns the booking form: send its 'say' "
+        "exactly, nothing else.",
+        "input_schema": _obj({}),
+    },
+    {
+        "name": "withdraw_owner_request",
+        "description": "While waiting for the owner: the customer changed the request so the "
+        "pending question no longer applies (a date that is not within 24 hours, another slot, "
+        "a delivery time inside the window). Closes that question and lets you continue "
+        "normally; the usual checks then run on the new request.",
+        "input_schema": _obj(
+            {"what_changed": {"type": "string", "description": "Short Arabic note for the owner"}},
+            ["what_changed"],
+        ),
+    },
 ]
 TOOL_NAMES = [t["name"] for t in TOOLS]
 
@@ -241,9 +299,13 @@ class TurnState:
     quote_text: str | None = None
     outputs: list[Any] = field(default_factory=list)
     rules: ActiveRules = field(default_factory=ActiveRules)  # temporary owner rules in force
+    sent_media: set[str] = field(default_factory=set)  # images the customer already received
+    customer_texts: list[str] = field(default_factory=list)  # what the customer just wrote
+    form_sent: bool = False  # the booking form went out (this turn or before: draft["form_sent"])
 
     def __post_init__(self) -> None:
         self.started_mode = self.started_mode or self.mode
+        self.form_sent = self.form_sent or bool(self.draft.get("form_sent"))
 
 
 @dataclass
@@ -474,8 +536,11 @@ class ToolExecutor:
         out["alternatives"] = [a for a in out["alternatives"]
                                if a["package"] not in rules.paused_packages]  # fmt: skip
         blocked = rules.blocks(key, day)
+        lang = "en" if state.language == "en" else "ar"
         if blocked and answer.status not in ("past", "under_24h"):
             out.update(status="unavailable", note=TEMPORARILY_UNAVAILABLE)
+            if blocked != "date_closed":
+                out["say"] = BOOKED_SAY[lang]
             if blocked == "date_closed":
                 out.update(alternatives=[], other_slot_free_for_this_package=False,
                            note="no package can be booked on this date (either slot): say it kindly "
@@ -492,6 +557,15 @@ class ToolExecutor:
             )
         elif answer.status == "period_full":
             out["escalate_if_customer_insists"] = EscalationReason.PERIOD_FULL.value
+        if answer.status == "available":
+            name = (
+                self.d.catalog.package(key).name_en
+                if lang == "en"
+                else self.d.catalog.package(key).name_ar
+            )
+            out["say"] = available_say(name, day, slot.value, lang)
+        elif answer.status in ("package_booked", "period_full", "unavailable"):
+            out["say"] = BOOKED_SAY[lang]
         if answer.status in ("package_booked", "period_full") and self.d.on_slot_contested:
             try:
                 await self.d.on_slot_contested(key, day, slot, state.conversation.id,
@@ -561,6 +635,10 @@ class ToolExecutor:
         media_id = _str(inp, "media_id")
         if media_id not in MEDIA_IDS:
             raise ToolInputError("unknown media_id; use one of " + ", ".join(MEDIA_IDS))
+        if media_id == "general_prices" and "general_prices" in state.sent_media:
+            # Client (2026-12-16): the price list goes once; afterwards answer prices in words
+            return {"status": "already_sent", "note": "the customer already has the price list: "
+                    "do not send it again, answer the price directly in words"}  # fmt: skip
         if not await self.d.media.available(media_id):
             return {"status": "unavailable", "note": "this image is not available right now; "
                     "do not mention it"}  # fmt: skip
@@ -675,6 +753,37 @@ class ToolExecutor:
             raise ToolInputError("this reason is raised by the system, not by you")
         return await self.escalate(state, reason, _str(inp, "summary"),
                                    _str(inp, "details", required=False))  # fmt: skip
+
+    async def _t_start_booking_form(self, state: TurnState, inp: dict) -> dict:
+        target = self._slot_from_draft(state)
+        if isinstance(target, dict):
+            return target  # incomplete: package/date/slot missing
+        key, day, slot = target
+        state.draft["form_sent"] = True
+        state.form_sent = True
+        await self._save_draft(state, "collecting" if state.stage in ("new", "browsing") else None)
+        return {"status": "ok", "say": booking_form(key, day, slot.value),
+                "note": "send the 'say' text exactly; then wait for the customer's answers"}  # fmt: skip
+
+    async def _t_withdraw_owner_request(self, state: TurnState, inp: dict) -> dict:
+        note = _str(inp, "what_changed")
+        alerts = await self.d.conversations.alerts_for(state.conversation.id)
+        open_blocking = [a for a in alerts if a.status == "open" and a.blocking]
+        closable = [a for a in open_blocking if a.reason in WITHDRAWABLE]
+        if not closable:
+            return {"status": "nothing_to_withdraw",
+                    "note": "this question needs the owner's answer; keep waiting"}  # fmt: skip
+        for a in closable:
+            await self.d.conversations.update_alert(
+                a.id, status="resolved", owner_note=f"العميل غيّر طلبه: {note}",
+                resolved_by="bot", resolved_at=self.d.clock(),
+            )  # fmt: skip
+        still_waiting = [a.reason for a in open_blocking if a not in closable]
+        if not still_waiting and state.mode == ConversationMode.WAITING_OWNER:
+            state.mode = ConversationMode.BOT.value
+            await self.d.conversations.set_fields(state.conversation.id, mode=state.mode)
+        return {"status": "withdrawn", "closed": [a.reason for a in closable],
+                "still_waiting_on": still_waiting}  # fmt: skip
 
     async def escalate(
         self, state: TurnState, reason: EscalationReason, summary: str, details: str | None = None

@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     transcription_api_url: str = "https://api.openai.com/v1"
     transcription_model: str = "whisper-1"
 
+    # Lily's real replies as style examples (RAG, app/examples). Without a key: no examples.
+    # Defaults to the transcription key (one OpenAI account for both).
+    embedding_api_key: SecretStr | None = None
+    embedding_api_url: str = "https://api.openai.com/v1"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 512
+
     media_dir: Path = Path("./media")
     sentry_dsn: SecretStr | None = None
 

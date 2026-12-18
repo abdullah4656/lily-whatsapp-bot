@@ -158,3 +158,38 @@ def test_conditional_availability_is_not_a_claim(reply):
 @pytest.mark.parametrize("reply", ["إذا تبون، الموعد متوفر يوم 20", "الموعد متوفر، إذا تبون نحجزه"])
 def test_claim_next_to_a_condition_is_still_a_claim(reply):
     assert not check_reply(reply, ctx()).ok
+
+
+# ---- booking details only after a yes (client 2026-12-16) ----------------------------------
+@pytest.mark.parametrize(
+    "reply",
+    ["لاعتماد الطلب يرجى تعبئة البيانات التالية:", "عطونا المنطقة والقطعة والشارع",
+     "شنو عنوانكم؟"],
+)  # fmt: skip
+def test_booking_details_before_a_yes_are_rejected(reply):
+    assert problems(reply, form_sent=False) == ["too early"]
+
+
+def test_booking_details_after_the_form_or_given_by_the_customer_are_fine():
+    assert problems("باقي رقم المنزل", form_sent=True) == []
+    assert problems("باقي رقم المنزل", form_sent=False, has_address=True) == []
+    assert problems("التوصيل للجابرية 3 دك", form_sent=False, turn_outputs=[{"fee": "3"}]) == []
+
+
+# ---- talking about the customer instead of to them (seen in a test run 2026-12-17) ----------
+@pytest.mark.parametrize(
+    "reply",
+    ["الصورة ضيافة الورد، فسألتهم عن الفترة وبس.\n\nفترة صباحية أو مسائية؟",
+     "العميلة تبي ضيافة الورد", "The customer wants Rose."],
+)  # fmt: skip
+def test_meta_commentary_is_rejected(reply):
+    assert "meta" in problems(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["لأن زيادة عدد الأكواب ترفع سعر الباكج، فخلينا الزيادة حسب رغبة الزبون 💜",
+     "ضيافة الورد 47 دك 💜", "تقدرون ترسلون الصورة اللي تبونها للإطار"],
+)  # fmt: skip
+def test_normal_replies_are_not_meta(reply):
+    assert "meta" not in problems(reply, turn_outputs=[{"price": "47"}])
